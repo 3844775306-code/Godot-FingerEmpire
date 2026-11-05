@@ -26,18 +26,15 @@ const ATTACK_TARGET_MOVE_TOLERANCE: float = 3.0
 # 队列压力阈值：与 RTSBattleManager.ASTAR_BACKLOG_PRESSURE 保持一致。
 # 排队多时进一步降低追击重算频率、放大目标移动容差，先让现有路径继续走。
 const A_STAR_PRESSURE_THRESHOLD: int = 30
-# 单条路径的 CPU 上限。后期 GDScript 里 12k 节点最坏可到 20ms+，
-# 一条长路径就能吃掉整帧；超过软上限且已经找到更接近目标的格子时先返回
-# 部分路径，完全没有进展（例如找桥）才允许继续到硬上限。
-const A_STAR_SOFT_LIMIT_USEC: int = 6000
-const A_STAR_HARD_LIMIT_USEC: int = 10000
+# 单条路径的 CPU 上限。A* 已改用静态导航缓存 + 扁平索引堆，复杂河网/盆地
+# 绕行 80~120 格通常 5~25ms；软上限仍保留，避免一条超长路径把整帧吃光。
+# 只有在确实展开不完时才返回部分路径，单位继续走并在下一段续算。
+const NAV_DIRS := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1)]
+const A_STAR_SOFT_LIMIT_USEC: int = 30000
+const A_STAR_HARD_LIMIT_USEC: int = 45000
 # 路径预览最多采样多少个点。贴地指引带内部会再按 1.1 米加密并逐顶点贴地，
 # 这里只限制单条路径的顶点总量，避免超长路径生成过大的网格。
 const MAX_PATH_PREVIEW_POINTS: int = 200
-# 沿浅滩距离场走的最大步数（100×100 地图对角线 140 格，留足余量）
-const FORD_ROUTE_MAX_STEPS: int = 320
-# 横渡浅滩带的最大步数（河宽 14 格，留足余量）
-const FORD_CROSS_MAX_STEPS: int = 48
 # 路径指引带排头跟随单位的步长：单位每走这么远才重建一次网格，
 # 既保证「走一段收一段」的实时感，又不至于每帧重新贴地。
 const PATH_HEAD_STEP: float = 0.45
@@ -111,6 +108,16 @@ var _last_recalc_frame: int = -99  # prevent recalc spam
 # 反而让帧率继续下跌。这里保证每个单位每渲染帧最多重试一次。
 var _last_pending_frame: int = -1
 var _path_cache: Dictionary = {}  # Vector2i(world_x, world_z) -> path_array, cleared on building placement
+# A* 静态导航缓存：地形/高度/建筑阻挡/坡度全部预计算成扁平数组，
+# 避免每个节点展开 8 次都调用 bm.get_* 与字典查询。复杂地形（河套盆地、
+# 台地、狭坡口）上原实现一条长路径要 50~200ms，预算只能不断砍路径，
+# 单位就会在河边/坡口反复拿到半截路径。缓存按战场+建筑版本+队伍失效。
+var _nav_water_capable: bool = false
+var _nav_cost: PackedFloat32Array = PackedFloat32Array()
+var _nav_height: PackedFloat32Array = PackedFloat32Array()
+var _nav_terrain: PackedByteArray = PackedByteArray()
+var _nav_overlay: PackedByteArray = PackedByteArray()
+var _nav_dir_mask: PackedByteArray = PackedByteArray()
 # 攻击移动群体路线：同目的地的大部队共用一个 A* 结果，避免几十个单位
 # 同时展开上千节点把 A* 预算吃光。单位从最近航点并入缓存路线。
 const GROUP_PATH_MERGE_RADIUS: float = 7.0
@@ -863,13 +870,16 @@ func _is_diagonal_corner_blocked(bm: RTSBattleManager, from_tile: Vector2i,
 		return false
 	var side_a := Vector2i(from_tile.x + dx, from_tile.y)
 	var side_b := Vector2i(from_tile.x, from_tile.y + dy)
-	if _is_corner_side_blocked(bm, side_a, wall_cache):
+	var from_terrain: int = bm.get_terrain_at_grid(from_tile.x, from_tile.y)
+	var to_terrain: int = bm.get_terrain_at_grid(to_tile.x, to_tile.y)
+	var allow_water_side: bool = from_terrain == 2 or to_terrain == 2
+	if _is_corner_side_blocked(bm, side_a, wall_cache, allow_water_side):
 		return true
-	if _is_corner_side_blocked(bm, side_b, wall_cache):
+	if _is_corner_side_blocked(bm, side_b, wall_cache, allow_water_side):
 		return true
 	return false
 
-func _is_corner_side_blocked(bm: RTSBattleManager, tile: Vector2i, wall_cache: Dictionary) -> bool:
+func _is_corner_side_blocked(bm: RTSBattleManager, tile: Vector2i, wall_cache: Dictionary, allow_water_side: bool = false) -> bool:
 	if tile.x < 0 or tile.y < 0 or tile.x >= RTSConfig.MAP_SIZE or tile.y >= RTSConfig.MAP_SIZE:
 		return true
 	# 注意：不能把“城墙/建筑占格”当成拐角障碍。_get_terrain_cost 对它们在
@@ -881,7 +891,7 @@ func _is_corner_side_blocked(bm: RTSBattleManager, tile: Vector2i, wall_cache: D
 		# 碰撞体，斜着从岸上踏进浅滩是安全的。若不放开，单位在渡口边缘会卡死：
 		# 逐帧判悬崖 → 清路径 → 重算 → 又判悬崖，永远下不了水（实测桥头堡
 		# 单兵在 (64,14) 对着浅滩 (63,13) 站了 35 秒没动）。
-		if not _army.water_capable and bm.get_terrain_at_grid(tile.x, tile.y) == 2:
+		if allow_water_side and not _army.water_capable and bm.get_terrain_at_grid(tile.x, tile.y) == 2:
 			return false
 		return true
 	return false
@@ -1195,42 +1205,54 @@ func _hide_path():
 # ==================== A* Pathfinding (optimized) ====================
 
 # Min-heap priority queue — O(log n) push/pop vs O(n) linear scan
-class MinHeap extends RefCounted:
-	var _data: Array = []  # [{tile: Vector2i, f: float}, ...]
+class IndexMinHeap extends RefCounted:
+	var _ids: PackedInt32Array = PackedInt32Array()
+	var _fs: PackedFloat32Array = PackedFloat32Array()
 
-	func size() -> int: return _data.size()
-	func is_empty() -> bool: return _data.is_empty()
+	func size() -> int:
+		return _ids.size()
 
-	func push(tile: Vector2i, f: float):
-		_data.append({"tile": tile, "f": f})
-		_sift_up(_data.size() - 1)
+	func is_empty() -> bool:
+		return _ids.is_empty()
 
-	func pop() -> Dictionary:
-		if _data.is_empty(): return {}
-		var result = _data[0]
-		var last = _data.pop_back()
-		if not _data.is_empty():
-			_data[0] = last
-			_sift_down(0)
-		return result
+	func push(id: int, f: float) -> void:
+		_ids.append(id)
+		_fs.append(f)
+		var i: int = _ids.size() - 1
+		while i > 0:
+			var p: int = (i - 1) >> 1
+			if _fs[i] >= _fs[p]:
+				break
+			var ti: int = _ids[i]; _ids[i] = _ids[p]; _ids[p] = ti
+			var tf: float = _fs[i]; _fs[i] = _fs[p]; _fs[p] = tf
+			i = p
 
-	func _sift_up(idx: int):
-		while idx > 0:
-			var parent = (idx - 1) / 2
-			if _data[idx].f >= _data[parent].f: break
-			var tmp = _data[idx]; _data[idx] = _data[parent]; _data[parent] = tmp
-			idx = parent
-
-	func _sift_down(idx: int):
-		var sz = _data.size()
+	func pop() -> int:
+		var n: int = _ids.size()
+		if n <= 0:
+			return -1
+		var result: int = _ids[0]
+		n -= 1
+		if n > 0:
+			_ids[0] = _ids[n]
+			_fs[0] = _fs[n]
+		_ids.resize(n)
+		_fs.resize(n)
+		var i: int = 0
 		while true:
-			var smallest = idx
-			var left = 2 * idx + 1; var right = 2 * idx + 2
-			if left < sz and _data[left].f < _data[smallest].f: smallest = left
-			if right < sz and _data[right].f < _data[smallest].f: smallest = right
-			if smallest == idx: break
-			var tmp = _data[idx]; _data[idx] = _data[smallest]; _data[smallest] = tmp
-			idx = smallest
+			var left: int = i * 2 + 1
+			var right: int = left + 1
+			var best: int = i
+			if left < n and _fs[left] < _fs[best]:
+				best = left
+			if right < n and _fs[right] < _fs[best]:
+				best = right
+			if best == i:
+				break
+			var ti: int = _ids[i]; _ids[i] = _ids[best]; _ids[best] = ti
+			var tf: float = _fs[i]; _fs[i] = _fs[best]; _fs[best] = tf
+			i = best
+		return result
 
 # Shared wall cache — keyed by (bm_id, wall_cache_version, team).
 # Stationary entities (buildings + resources) only move on build/destroy, so the
@@ -1257,6 +1279,11 @@ static var _transport_team: int = -1
 static var _team_transport: Dictionary = {}  # team -> {frame, water}
 static var _mountain_edge: Dictionary = {}   # 紧贴普通山壁的格子，见 MOUNTAIN_EDGE_COST
 static var _mountain_edge_bm_id: int = -1
+# 导航缓存按“战场 + 建筑版本 + 队伍 + 水军”共享：同一方 100 个单位
+# 不再各自扫描一万格建图，首发单位建一次，其余直接复用只读数组。
+static var _nav_shared: Dictionary = {}
+static var _nav_shared_bm_id: int = 0
+static var _nav_shared_ver: int = -1
 
 # 静态障碍缓存：建筑/资源/墙/桥/梯子只在布局变化时重建；
 # 运载船周围可通行水域因为船会移动，按帧缓存。
@@ -1498,28 +1525,133 @@ func _try_merge_group_path(target_pos: Vector3, bm: RTSBattleManager) -> bool:
 		_show_path()
 	return true
 
+func _ensure_nav_cache(bm: RTSBattleManager) -> void:
+	_nav_water_capable = _army.water_capable
+	var size: int = RTSConfig.MAP_SIZE
+	var n: int = size * size
+	var bm_id: int = bm.get_instance_id()
+	var ver: int = bm._wall_cache_version
+	if _nav_shared_bm_id != bm_id or _nav_shared_ver != ver:
+		_nav_shared.clear()
+		_nav_shared_bm_id = bm_id
+		_nav_shared_ver = ver
+	var key: String = "%d:%d:%d" % [bm_id, _army.team, 1 if _army.water_capable else 0]
+	var pack = _nav_shared.get(key)
+	if pack != null:
+		_nav_cost = pack["cost"]
+		_nav_height = pack["height"]
+		_nav_terrain = pack["terrain"]
+		_nav_overlay = pack["overlay"]
+		_nav_dir_mask = pack["mask"]
+		return
+	_ensure_static_caches(bm)
+	_nav_cost.resize(n)
+	_nav_height.resize(n)
+	_nav_terrain.resize(n)
+	_nav_overlay.resize(n)
+	_nav_dir_mask.resize(n)
+	for y in range(size):
+		for x in range(size):
+			var idx: int = y * size + x
+			var tile := Vector2i(x, y)
+			_nav_cost[idx] = _get_terrain_cost(tile, bm, _wall_set)
+			_nav_height[idx] = _get_tile_height(tile, bm)
+			_nav_terrain[idx] = bm.get_terrain_at_grid(x, y)
+			_nav_overlay[idx] = bm.get_overlay_at_grid(x, y)
+	# 预计算 8 方向可走掩码：普通山体/深水/建筑/悬崖/台地边缘都在建图时判完。
+	# A* 每个节点只做位与和数组读取，不再为每个邻居调用七八个方法。
+	for y in range(size):
+		for x in range(size):
+			var idx2: int = y * size + x
+			var mask: int = 0
+			var from_h: float = _nav_height[idx2]
+			var from_ov: int = _nav_overlay[idx2]
+			for di in range(NAV_DIRS.size()):
+				var d: Vector2i = NAV_DIRS[di]
+				var nx: int = x + d.x
+				var ny: int = y + d.y
+				if nx < 0 or ny < 0 or nx >= size or ny >= size:
+					continue
+				var nidx: int = ny * size + nx
+				if _nav_cost[nidx] >= 999.0:
+					continue
+				if d.x != 0 and d.y != 0:
+					var side_a: int = y * size + nx
+					var side_b: int = ny * size + x
+					var allow_water_side: bool = _nav_terrain[idx2] == 2 or _nav_terrain[nidx] == 2
+					if _nav_side_blocked(side_a, allow_water_side) or _nav_side_blocked(side_b, allow_water_side):
+						continue
+					var to_ov: int = _nav_overlay[nidx]
+					if from_ov == 5 or to_ov == 5:
+						if not (from_ov == 4 or from_ov == 5) or not (to_ov == 4 or to_ov == 5):
+							continue
+				var step_len: float = 1.41421356 if (d.x != 0 and d.y != 0) else 1.0
+				if RTSConfig.is_cliff_slope(_nav_height[nidx] - from_h, step_len):
+					continue
+				mask |= 1 << di
+			_nav_dir_mask[idx2] = mask
+	_nav_shared[key] = {
+		"cost": _nav_cost,
+		"height": _nav_height,
+		"terrain": _nav_terrain,
+		"overlay": _nav_overlay,
+		"mask": _nav_dir_mask,
+	}
+
+func _nav_side_blocked(idx: int, allow_water_side: bool = false) -> bool:
+	if _nav_cost[idx] < 999.0:
+		return false
+	# 只有“真正进入/离开水面”的斜向移动才允许水面侧格；
+	# 两个陆地格之间抄近路时，深水侧格必须算实体拐角，否则单位会
+	# 从湖/河湾的尖角切过去，实际移动被落水校验退回，表现为台地边缘原地卡死。
+	if allow_water_side and not _nav_water_capable and _nav_terrain[idx] == 2:
+		return false
+	return true
+
+func _heuristic_idx(a: int, b: int, size: int) -> float:
+	var ax: int = a % size
+	var ay: int = int((a - ax) / size)
+	var bx: int = b % size
+	var by: int = int((b - bx) / size)
+	var dx: int = absi(ax - bx)
+	var dy: int = absi(ay - by)
+	# 八方向移动的 octile 距离：比曼哈顿更贴近真实步数，长路径少展开很多节点。
+	return float(maxi(dx, dy)) + 0.41421356 * float(mini(dx, dy))
+
+func _reconstruct_path_idx(came_from: PackedInt32Array, end_idx: int, size: int) -> Array:
+	var path: Array = []
+	var current: int = end_idx
+	var half: float = size / 2.0
+	for _i in range(size * size):
+		if current < 0:
+			break
+		var cx: int = current % size
+		var cy: int = int((current - cx) / size)
+		path.append(Vector3(cx - half, 0.0, cy - half))
+		current = came_from[current]
+	path.reverse()
+	return path
+
 func _calculate_astar_path(target_pos: Vector3, stop_range: float = 0.0) -> Array:
 	_last_path_partial = false
 	_last_path_closest = false
 	var bm = _army._get_bm() as RTSBattleManager
 	if not bm: return []
 	bm.note_astar_path_call()
+	var size: int = RTSConfig.MAP_SIZE
 	var start = _army.global_position
 	var start_tile = bm.world_to_grid(start)
 	var end_tile = bm.world_to_grid(target_pos)
 
 	if start_tile == end_tile and stop_range <= 0:
-		# 同格移动不能返回空路径：_apply_path 会把空路径当成“不可达”写进永久黑名单，
-		# 之后该格再也无法寻路。返回一个起点航点，让 process_move 走最终接近并正常到达。
-		var half_map: float = RTSConfig.MAP_SIZE / 2.0
+		# 同格移动不能返回空路径：_apply_path 会把空路径当成“不可达”写进永久黑名单。
+		var half_map: float = size / 2.0
 		return [Vector3(start_tile.x - half_map, 0.0, start_tile.y - half_map)]
 
 	_ensure_static_caches(bm)
 	var wall_cache = _wall_set
 
-	# 目标点落在放大建筑内部时，A* 不能直接走进中心格：建筑外围一圈都是障碍，
-	# 中心格会被彻底围死。把寻路终点改成最近的可走外沿，单位仍会朝向真实目标
-	# 做最终接近/攻击，不会因此丢失目标。
+	# 目标点落在放大建筑内部时，A* 不能直接走进中心格：建筑外围一圈都是障碍。
 	var goal_tile: Vector2i = end_tile
 	var goal_adjusted := false
 	if _footprint_set.has(goal_tile) and not _ladder_set.has(goal_tile):
@@ -1528,352 +1660,138 @@ func _calculate_astar_path(target_pos: Vector3, stop_range: float = 0.0) -> Arra
 			goal_tile = approach_tile
 			goal_adjusted = true
 
-	# 起终点之间隔着深水、且脚下不是浅滩：先沿“浅滩距离场”走到最近的浅滩。
-	# 以前是把 A* 目标改成浅滩格，但浅滩常在南北边缘，动辄 40~60 格；
-	# 6ms 软预算根本展开不完，A* 只返回一段贴着河岸的部分路径，
-	# 单位走到岸边又重算、又贴回岸边，于是全军堵在河岸过不去。
-	# 距离场是一张多源 BFS 梯度图（每张地图只算一次），沿梯度走不消耗 A* 预算，
-	# 任何数量的部队都能稳定走到渡口。
-	# 注意：这里必须用原始目标 end_tile 判定，不能用 goal_tile。
-	# AI 的主攻目标是敌方城堡，城堡中心落在 _footprint_set 里，
-	# 先一步把 goal_adjusted 置成 true；若这里再判断 goal_adjusted，
-	# 过河重定向就永远不会触发——AI 全军只会贴着河岸拿到一段局部路径。
-	if not _is_ford_tile(start_tile, bm) \
-			and _path_crosses_deep_water(start_tile, end_tile, bm):
-		var ford_route: Array = _ford_gradient_path(start_tile, end_tile, bm)
-		if ford_route.size() > 0:
-			_last_path_partial = false
-			_last_path_closest = false
-			return ford_route
-		# 距离场里没有起点（例如卡在封闭洼地）：退回“目标改成浅滩格”的老做法。
-		var ford_cell: Vector2i = _pick_ford_cell(start_tile, end_tile, bm)
-		if ford_cell.x >= 0:
-			goal_tile = ford_cell
-			goal_adjusted = true
-
-	# 终点本身就在深水/普通山壁里时，A* 永远到不了。必须在展开前直接判死：
-	# 否则搜索会沿着河岸/山脚展开到节点上限，然后返回一段“最近可达”的部分
-	# 路径，单位走过去才失败，正是“走到水边/山边停下并丢命令”的成因。
+	# 浅滩在 _get_terrain_cost 里本来就是可通行的（overlay=3），A* 会自己找
+	# 真正连通的渡口。旧版在 A* 之前用“最近浅滩距离场”重定向，会把单位送到
+	# 只有半截的浅滩（河套/牛轭湖边缘常见），走到岸边发现无路又重算；
+	# 这里不再预路由，直接让带地形成本的 A* 判断。
 	if not goal_adjusted and _get_terrain_cost(goal_tile, bm, wall_cache) >= 999.0:
 		return []
 
-	# 单位已经站在建筑外沿时，目标格可能就落在脚下。返回一个起点航点，
-	# 避免空路径被当成“不可达”写进黑名单，后续攻击/最终接近仍可正常工作。
 	if goal_adjusted and goal_tile == start_tile:
-		var half_map_start: float = RTSConfig.MAP_SIZE / 2.0
+		var half_map_start: float = size / 2.0
 		return [Vector3(start_tile.x - half_map_start, 0.0, start_tile.y - half_map_start)]
 
-	# A* data structures — Vector2i keys (fast int hash, no string allocs)
-	var open_list = MinHeap.new()
-	var closed_set := {}  # Vector2i -> true
-	var g_score := {}     # Vector2i -> float
-	var came_from := {}   # Vector2i -> Vector2i
+	_ensure_nav_cache(bm)
+	var start_idx: int = start_tile.y * size + start_tile.x
+	var goal_idx: int = goal_tile.y * size + goal_tile.x
+	var nav_cost := _nav_cost
+	var nav_mask := _nav_dir_mask
+	var nav_height := _nav_height
+	var open_list := IndexMinHeap.new()
+	var closed := PackedByteArray()
+	closed.resize(size * size)
+	var g_score := PackedFloat32Array()
+	g_score.resize(size * size)
+	g_score.fill(INF)
+	var came_from := PackedInt32Array()
+	came_from.resize(size * size)
+	came_from.fill(-1)
 
-	# 排队很长时用更激进的加权 A*：稍微牺牲路径最优性，换取更少的节点展开，
-	# 让单个长路径更快算完，队尾才有机会被消化。无压力时保持原权重。
-	var heuristic_weight: float = 1.2
+	var heuristic_weight: float = 1.35
 	if bm.get_astar_pending_estimate() >= A_STAR_PRESSURE_THRESHOLD:
-		heuristic_weight = 1.6
-	g_score[start_tile] = 0.0
-	open_list.push(start_tile, _heuristic(start_tile, goal_tile) * heuristic_weight)
+		heuristic_weight = 1.8
+	g_score[start_idx] = 0.0
+	open_list.push(start_idx, _heuristic_idx(start_idx, goal_idx, size) * heuristic_weight)
 
-	var max_nodes: int = 1000
-	# 固定 1000 节点在 100×100 地图上不够跨河：桥头堡等地图的浅滩偏离起点/终点连线时，
-	# A* 会沿着河岸展开 1500~1800 个节点才找到渡口，旧上限会提前返回空路径。
-	# 表现就是 AI 部队堵在集结点、永远不发起进攻。按起终点距离放宽预算，同时保留硬上限。
-	# 150×150 的 2v2/3v3 河图上，双河/海湾类地图的绕行更远（实测最坏约 12k 节点），
-	# 因此预算与上限相应上调；普通短距离寻路命中节点数不变，不影响常规性能。
 	var tile_span: int = absi(start_tile.x - goal_tile.x) + absi(start_tile.y - goal_tile.y)
-	# 最低预算要足够展开整块“被河/山隔开的可达区域”（100×100 河图单侧约 5k 格），
-	# 否则真正不可达的目标会在预算用尽时被误返回部分路径，单位走到岸边才失败。
-	max_nodes = clampi(6000 + tile_span * 80, 6000, 14000)
+	# 静态缓存后单节点成本大幅下降，预算足够覆盖整块可达区域；
+	# 复杂河网/盆地需要绕行 80~120 格，旧 6ms 很容易只返回半截路径。
+	var max_nodes: int = clampi(8000 + tile_span * 100, 8000, 24000)
 	var nodes_explored := 0
 	var path_start_usec: int = Time.get_ticks_usec()
-	var from_height := _get_tile_height(start_tile, bm)
-	var best_partial_tile: Vector2i = start_tile
-	var best_partial_h: float = _heuristic(start_tile, goal_tile)
-	# 只有“预算/耗时上限”中断才允许返回部分路径。若开放列表自然耗尽，
-	# 说明目标根本不可达；这时再返回“最近可达格”，单位会先走到山脚/岸边，
-	# 随后下一次 A* 返回空并丢失移动命令，表现为“寻路穿过山地/水面后发呆”。
+	var best_partial_idx: int = start_idx
+	var best_partial_h: float = _heuristic_idx(start_idx, goal_idx, size)
 	var budget_exhausted := false
 
 	while not open_list.is_empty() and nodes_explored < max_nodes:
-		# 单条 A* 不能无限展开：12k 节点在 GDScript 里最坏要 20ms+，一帧只要
-		# 混进一条这种长路径就会直接掉帧。展开到软上限后，只要已经找到“更接近
-		# 目标的可达格”就先返回这段部分路径，单位继续走、下一段再算；真的还没
-		# 有进展（例如正在找桥）则允许最多跑到硬上限，避免把可绕行的目标误判死。
 		if nodes_explored % 32 == 0 and nodes_explored > 0:
 			var path_elapsed: int = Time.get_ticks_usec() - path_start_usec
 			if path_elapsed >= A_STAR_HARD_LIMIT_USEC:
 				budget_exhausted = true
 				break
-			if path_elapsed >= A_STAR_SOFT_LIMIT_USEC and best_partial_tile != start_tile:
+			if path_elapsed >= A_STAR_SOFT_LIMIT_USEC and best_partial_idx != start_idx:
 				budget_exhausted = true
 				break
-		var current_entry = open_list.pop()
-		if current_entry.is_empty(): break
-		var cur_tile: Vector2i = current_entry.tile
+		var cur_idx: int = open_list.pop()
+		if cur_idx < 0:
+			break
+		if closed[cur_idx] != 0:
+			continue
 		nodes_explored += 1
-		var cur_h: float = _heuristic(cur_tile, goal_tile)
+		var cur_h: float = _heuristic_idx(cur_idx, goal_idx, size)
 		if cur_h < best_partial_h:
 			best_partial_h = cur_h
-			best_partial_tile = cur_tile
+			best_partial_idx = cur_idx
 
-		# Goal checks
 		if stop_range > 0 and not goal_adjusted:
-			# 用曼哈顿距离判断“已进入攻击距离”：切比雪夫距离会把 (5,5) 这种对角格
-			# 当成距离5，实际中心距离 7.07，远程单位会停在射程外，表现为锁敌后不攻击。
-			# 曼哈顿距离 <= stop_range 时，欧氏距离必然 <= stop_range，终点一定在射程内。
-			if _heuristic(cur_tile, goal_tile) <= stop_range:
-				var path2 = _reconstruct_path(came_from, cur_tile)
-				if path2.size() > 1: path2.pop_front()
+			if cur_h <= stop_range:
+				var path2 := _reconstruct_path_idx(came_from, cur_idx, size)
+				if path2.size() > 1:
+					path2.pop_front()
 				return path2
-		if cur_tile == goal_tile:
-			var path = _reconstruct_path(came_from, cur_tile)
-			if path.size() > 1: path.pop_front()
+		if cur_idx == goal_idx:
+			var path := _reconstruct_path_idx(came_from, cur_idx, size)
+			if path.size() > 1:
+				path.pop_front()
 			return path
 
-		closed_set[cur_tile] = true
-		var cur_g = g_score.get(cur_tile, 9999.0)
-		from_height = _get_tile_height(cur_tile, bm)
-
-		# 8-neighbor expansion — merged terrain+wall+slope check
-		for dx in range(-1, 2):
-			for dy in range(-1, 2):
-				if dx == 0 and dy == 0: continue
-				var neighbor = Vector2i(cur_tile.x + dx, cur_tile.y + dy)
-				if neighbor.x < 0 or neighbor.x >= RTSConfig.MAP_SIZE or neighbor.y < 0 or neighbor.y >= RTSConfig.MAP_SIZE: continue
-				if closed_set.has(neighbor): continue
-
-				# Single terrain cost lookup (merged passability + cost, was 2-3 calls)
-				var terrain_cost = _get_terrain_cost(neighbor, bm, wall_cache)
-				if terrain_cost >= 999.0: continue
-				# 斜向不能贴着一侧山体/建筑/城墙的角切过去，否则实际移动会被
-				# CharacterBody 的碰撞半径卡在拐角。
-				if dx != 0 and dy != 0 and _is_diagonal_corner_blocked(bm, cur_tile, neighbor, wall_cache):
+		closed[cur_idx] = 1
+		var cur_g: float = g_score[cur_idx]
+		var cx: int = cur_idx % size
+		var cy: int = int((cur_idx - cx) / size)
+		var from_h: float = nav_height[cur_idx]
+		var mask: int = int(nav_mask[cur_idx])
+		for di in range(NAV_DIRS.size()):
+			var d: Vector2i = NAV_DIRS[di]
+			var nx: int = cx + d.x
+			var ny: int = cy + d.y
+			if mask & (1 << di) == 0:
+				# 登船单位可以临时借用运载船周围的水格；这个状态每帧变化，没有写进缓存。
+				if not (_transport_water.has(Vector2i(nx, ny)) and _boarding_intent()):
 					continue
-				# 台地边缘必须接缓坡/台地；平地不能直接斜着踏上台地。
-				if _is_plateau_transition_blocked(bm, cur_tile, neighbor): continue
+			var nidx: int = ny * size + nx
+			if closed[nidx] != 0:
+				continue
+			var base_cost: float = nav_cost[nidx]
+			if base_cost >= 999.0:
+				# 登船单位允许走运载船周围的水格；该状态每帧变化，不放进缓存。
+				if _transport_water.has(Vector2i(nx, ny)) and _boarding_intent():
+					base_cost = 1.5
+				else:
+					continue
+			var step_len: float = 1.41421356 if (d.x != 0 and d.y != 0) else 1.0
+			var dh: float = nav_height[nidx] - from_h
+			var step_cost: float = base_cost * step_len * RTSConfig.slope_time_multiplier(dh, step_len)
+			var tentative_g: float = cur_g + step_cost
+			if tentative_g < g_score[nidx]:
+				came_from[nidx] = cur_idx
+				g_score[nidx] = tentative_g
+				open_list.push(nidx, tentative_g + _heuristic_idx(nidx, goal_idx, size) * heuristic_weight)
 
-				# 统一坡度：悬崖/陡坎上下都不允许通过；普通坡提高时间成本。
-				# 普通山壁已在 _get_terrain_cost 里按 999 阻断，只有缓坡/台地能进入这里。
-				var neighbor_h = _get_tile_height(neighbor, bm)
-				var step_len := sqrt(float(dx * dx + dy * dy))
-				var dh: float = neighbor_h - from_height
-				if RTSConfig.is_cliff_slope(dh, step_len): continue
-
-				# Wall collision (skip for goal tile — allow reaching target)
-				if neighbor != goal_tile and wall_cache.has(neighbor) and not _ladder_set.has(neighbor): continue
-
-				# 成本 = 水平距离 × 时间倍率；与 MovementController 实际移速严格互为倒数。
-				var step_cost = terrain_cost * step_len * RTSConfig.slope_time_multiplier(dh, step_len)
-				var tentative_g = cur_g + step_cost
-
-				if tentative_g < g_score.get(neighbor, 9999.0):
-					came_from[neighbor] = cur_tile
-					g_score[neighbor] = tentative_g
-					open_list.push(neighbor, tentative_g + _heuristic(neighbor, goal_tile) * heuristic_weight)
-
-	# 节点数达到硬上限也属于预算耗尽；自然搜索完整个可达区域则不是。
 	if nodes_explored >= max_nodes:
 		budget_exhausted = true
-	# 节点预算耗尽（而不是终点真的不可达）时，返回走到离目标最近的可达格的路径，
-	# 让单位先推进一段；Army 会在该段走完后从新位置继续寻路。
-	# 目标不可达时直接返回空，交给命令层处理，不能假装还有“部分路径”。
-	if budget_exhausted and best_partial_tile != start_tile:
-		var partial := _reconstruct_path(came_from, best_partial_tile)
+	if budget_exhausted and best_partial_idx != start_idx:
+		var partial := _reconstruct_path_idx(came_from, best_partial_idx, size)
 		if partial.size() > 1:
 			partial.pop_front()
 		if partial.size() > 0:
 			_last_path_partial = true
 			return partial
-	# 整个可达区域都展开过、终点仍然进不来：目标确实不可达（隔山/隔水/隔墙）。
-	# 直接返回空会让上层把命令丢掉，单位停在岸边/山脚“发呆”，看起来像丢了任务。
-	# 普通移动命令改成走到“离目标最近的可达格”即算到达：能走就尽量走，走不到就
-	# 在最近可到处正常结束命令，不会出现“路径中途变空、命令被清、原地站桩”。
 	if stop_range <= 0.0 and _army != null and String(_army.current_order) == "move":
-		if best_partial_tile != start_tile:
-			var closest := _reconstruct_path(came_from, best_partial_tile)
+		if best_partial_idx != start_idx:
+			var closest := _reconstruct_path_idx(came_from, best_partial_idx, size)
 			if closest.size() > 1:
 				closest.pop_front()
 			if closest.size() > 0:
 				_last_path_partial = false
 				_last_path_closest = true
 				return closest
-		# 已经站在最近可达点：给一个“原地”航点，让移动命令正常到点结束。
-		var half_map_c:= RTSConfig.MAP_SIZE / 2.0
+		var half_map_c: float = size / 2.0
 		_last_path_partial = false
 		_last_path_closest = true
 		return [Vector3(start_tile.x - half_map_c, 0.0, start_tile.y - half_map_c)]
 	return []
 
-# 浅滩距离场：以所有浅滩格为源做一次多源 BFS，得到“每个陆地格到最近浅滩的距离”。
-# 结果缓存在 battle 的 meta 上，每张地图只算一次。沿值递减的邻格走即可到渡口。
-func _ford_field(bm: RTSBattleManager) -> Dictionary:
-	var field: Dictionary = bm.get_meta("_ford_field", {})
-	if not field.is_empty():
-		return field
-	var queue: Array = []
-	var size: int = RTSConfig.MAP_SIZE
-	for x in range(size):
-		for y in range(size):
-			if bm.get_terrain_at_grid(x, y) == 2 and bm.get_overlay_at_grid(x, y) == 3:
-				var c := Vector2i(x, y)
-				field[c] = 0
-				queue.append(c)
-	var head: int = 0
-	while head < queue.size():
-		var cur: Vector2i = queue[head]
-		head += 1
-		var d: int = int(field[cur])
-		for dx in range(-1, 2):
-			for dy in range(-1, 2):
-				if dx == 0 and dy == 0:
-					continue
-				var nb := Vector2i(cur.x + dx, cur.y + dy)
-				if nb.x < 0 or nb.y < 0 or nb.x >= size or nb.y >= size:
-					continue
-				if field.has(nb):
-					continue
-				# 距离场只按地形算，不掺建筑/城墙：它们会被拆建，
-				# 掺进去会让缓存失效；实际走路时再逐格用 _get_terrain_cost 校验。
-				# 缓坡/台地(terrain=1 + ov4/5)、浅滩都算可走，否则站在台地上的
-				# 单位会被判成“不在距离场里”，一条路都拿不到。
-				if _get_terrain_cost(nb, bm, {}) >= 999.0:
-					continue
-				field[nb] = d + 1
-				queue.append(nb)
-	bm.set_meta("_ford_field", field)
-	return field
-
-# 沿浅滩距离场下坡生成一条到渡口的路线（不跑 A*，不受 6ms 预算限制）。
-func _ford_gradient_path(start_tile: Vector2i, goal_tile: Vector2i, bm: RTSBattleManager) -> Array:
-	var field: Dictionary = _ford_field(bm)
-	if not field.has(start_tile):
-		return []
-	var out: Array = []
-	var half: float = RTSConfig.MAP_SIZE / 2.0
-	var cur: Vector2i = start_tile
-	var cur_d: int = int(field[cur])
-	var wall_cache = {}
-	_ensure_static_caches(bm)
-	wall_cache = _wall_set
-	for _i in range(FORD_ROUTE_MAX_STEPS):
-		if cur_d <= 0:
-			break
-		var best: Vector2i = Vector2i(-1, -1)
-		var best_d: int = cur_d
-		for dx in range(-1, 2):
-			for dy in range(-1, 2):
-				if dx == 0 and dy == 0:
-					continue
-				var nb := Vector2i(cur.x + dx, cur.y + dy)
-				if not field.has(nb):
-					continue
-				var nd: int = int(field[nb])
-				if nd >= best_d:
-					continue
-				if nd > 0 and _get_terrain_cost(nb, bm, wall_cache) >= 999.0:
-					continue
-				best_d = nd
-				best = nb
-		if best.x < 0:
-			return []
-		cur = best
-		cur_d = best_d
-		out.append(Vector3(cur.x - half, 0.0, cur.y - half))
-	if out.is_empty():
-		return []
-	# 到达浅滩后必须继续横渡整条浅滩带：只走到渡口边上就返回的话，
-	# 单位会停在浅滩带入口，下一次 A* 又只在浅滩带上展开一小段，
-	# 表现为“到了渡口又开始沿河岸绕”。这里沿目标方向贪心穿过水上浅滩，
-	# 直到重新踩上对岸陆地（最多 48 格）。
-	var crossed: Array = _ford_crossing(cur, goal_tile, bm)
-	out.append_array(crossed)
-	return out
-
-# 从浅滩带入口沿“朝目标”的方向穿过整条浅滩（浅滩格可走，深水不可走）。
-func _ford_crossing(entry: Vector2i, goal_tile: Vector2i, bm: RTSBattleManager) -> Array:
-	var out: Array = []
-	var half: float = RTSConfig.MAP_SIZE / 2.0
-	var cur: Vector2i = entry
-	var cur_h: float = _heuristic(cur, goal_tile)
-	var touched_ford: bool = false
-	for _i in range(FORD_CROSS_MAX_STEPS):
-		var best: Vector2i = Vector2i(-1, -1)
-		var best_h: float = cur_h
-		for dx in range(-1, 2):
-			for dy in range(-1, 2):
-				if dx == 0 and dy == 0:
-					continue
-				var nb := Vector2i(cur.x + dx, cur.y + dy)
-				if nb.x < 0 or nb.y < 0 or nb.x >= RTSConfig.MAP_SIZE or nb.y >= RTSConfig.MAP_SIZE:
-					continue
-				var h: float = _heuristic(nb, goal_tile)
-				if h >= best_h:
-					continue
-				if _get_terrain_cost(nb, bm, {}) >= 999.0:
-					continue
-				best_h = h
-				best = nb
-		if best.x < 0:
-			break
-		cur = best
-		cur_h = best_h
-		out.append(Vector3(cur.x - half, 0.0, cur.y - half))
-		if _is_ford_tile(cur, bm):
-			touched_ford = true
-			continue
-		# 踩过浅滩、又回到陆地：横渡完成
-		if touched_ford and bm.get_terrain_at_grid(cur.x, cur.y) != 2:
-			break
-	return out
-
-func _is_ford_tile(cell: Vector2i, bm: RTSBattleManager) -> bool:
-	if bm == null:
-		return false
-	return bm.get_terrain_at_grid(cell.x, cell.y) == 2 \
-		and bm.get_overlay_at_grid(cell.x, cell.y) == 3
-
-# 粗略判断起终点连线是否被深水截断；桥面按可通行处理。
-func _path_crosses_deep_water(start: Vector2i, goal: Vector2i, bm: RTSBattleManager) -> bool:
-	if bm == null:
-		return false
-	for i in range(1, 48):
-		var t: float = float(i) / 48.0
-		var gx: int = int(round(lerpf(float(start.x), float(goal.x), t)))
-		var gz: int = int(round(lerpf(float(start.y), float(goal.y), t)))
-		if gx < 0 or gx >= RTSConfig.MAP_SIZE or gz < 0 or gz >= RTSConfig.MAP_SIZE:
-			continue
-		if bm.get_terrain_at_grid(gx, gz) != 2 or bm.get_overlay_at_grid(gx, gz) == 3:
-			continue
-		if bm.has_method("is_bridge_at") and bm.is_bridge_at(bm.grid_to_world(gx, gz)):
-			continue
-		return true
-	return false
-
-# 选一条绕行代价最小的浅滩格。结果缓存在 battle 上，避免每个单位重复扫全图。
-func _pick_ford_cell(start: Vector2i, goal: Vector2i, bm: RTSBattleManager) -> Vector2i:
-	var cells: Array = bm.get_meta("_ford_cells_cache", [])
-	if cells.is_empty():
-		for gx in range(RTSConfig.MAP_SIZE):
-			for gz in range(RTSConfig.MAP_SIZE):
-				if bm.get_terrain_at_grid(gx, gz) == 2 and bm.get_overlay_at_grid(gx, gz) == 3:
-					cells.append(Vector2i(gx, gz))
-		bm.set_meta("_ford_cells_cache", cells)
-	var best := Vector2i(-1, -1)
-	var best_score: float = INF
-	for cell in cells:
-		var score: float = float(_heuristic(start, cell)) + float(_heuristic(cell, goal)) * 1.15
-		if score < best_score:
-			best_score = score
-			best = cell
-	return best
-
-func _heuristic(a: Vector2i, b: Vector2i) -> float:
-	return abs(a.x - b.x) + abs(a.y - b.y)
-
-# 单位是否正在执行"上运载船"命令（只有这种单位才允许踩运载船周围的水格）
 func _boarding_intent() -> bool:
 	return _army != null and is_instance_valid(_army) and _army.has_meta("_auto_board_ship")
 
