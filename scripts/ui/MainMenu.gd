@@ -13,6 +13,7 @@ const HERO_BG = preload("res://map_previews/loading_battle.png")
 const ConquestMapBackground = preload("res://scripts/ui/ConquestMapBackground.gd")
 const ThroneHallBackground = preload("res://scripts/ui/ThroneHallBackground.gd")
 const ThroneSeal = preload("res://scripts/ui/ThroneSeal.gd")
+const MenuDiorama = preload("res://scripts/ui/MenuDiorama.gd")
 
 var nation_select: OptionButton
 var _nation_detail: Label = null
@@ -155,6 +156,7 @@ func _build_throne_layout() -> void:
 	var bg = ThroneHallBackground.new()
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
+	_add_menu_diorama()
 
 	var frame = MarginContainer.new()
 	frame.name = "DesktopFrame"
@@ -364,6 +366,32 @@ func _build_throne_layout() -> void:
 	top_line.position = Vector2(0, 0)
 	top_line.size = Vector2(size.x, 4)
 	add_child(top_line)
+
+# 透明 3D 立体大厅：城堡、单位、资源、旗帜和飞弹叠在 2D 底纹上，UI 始终在更上层。
+func _add_menu_diorama() -> void:
+	if InputSource.use_mobile_ui():
+		return
+	var container := SubViewportContainer.new()
+	container.name = "MenuDioramaViewport"
+	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	container.stretch = true
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	container.modulate = Color(1.0, 1.0, 1.0, 0.88)
+	add_child(container)
+	move_child(container, 1)
+
+	var viewport := SubViewport.new()
+	viewport.name = "DioramaViewport"
+	viewport.transparent_bg = true
+	viewport.own_world_3d = true
+	viewport.size = Vector2i(1600, 1000)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.msaa_3d = Viewport.MSAA_2X
+	container.add_child(viewport)
+
+	var diorama := MenuDiorama.new()
+	diorama.name = "MenuDiorama"
+	viewport.add_child(diorama)
 
 # ==================== 桌面版：征服地图布局（旧方案保留备用） ====================
 # 主视觉不是战场截图，而是一张纯 UI 绘制的帝国疆域图：模式入口是发光城池节点。
