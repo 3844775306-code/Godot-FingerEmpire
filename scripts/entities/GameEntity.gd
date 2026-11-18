@@ -187,6 +187,10 @@ func setup(config: Dictionary):
 	attack = config.get("attack", 0)
 	attack_speed = config.get("attack_speed", 1.0)
 	attack_range = config.get("attack_range", 1.0)
+	# 近战单位统一贴身攻击：配置表里的 0.5/0.8/1.2 等旧射程全部归一到 0.25 米，
+	# 避免站得过远也能挥剑；远程/建筑保持原有射程。
+	if entity_type == 2 and attack_range > 0.0 and attack_range <= 1.5:
+		attack_range = 0.25
 	damage_radius = config.get("damage_radius", 0.0)
 	target_type = config.get("target_type", 2)
 	water_capable = config.get("water_capable", false)

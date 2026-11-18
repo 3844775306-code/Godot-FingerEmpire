@@ -101,7 +101,9 @@ const PLATEAU_BASE_COST: float = 1.1
 # 单位的碰撞半径。A* 若沿山脚直线抄近路，单位会擦着山体拐角卡住。
 # 给紧贴普通山壁的格子加高成本（不封死，缓坡/窄道仍可走），让 A* 优先
 # 从至少一格开外绕过去。
-const MOUNTAIN_EDGE_COST: float = 6.0
+const MOUNTAIN_EDGE_COST: float = 8.0
+# 地面与水面交界：岸线格让 A* 稍微避开贴水行驶，避免单位沿岸擦边卡住。
+const WATER_EDGE_COST: float = 3.0
 var _last_recalc_frame: int = -99  # prevent recalc spam
 # A* 预算按“渲染帧”计数，但一个渲染帧里可能补跑多个物理步。低帧率时如果每个
 # 物理步都重试 pending 请求，几百个单位会把直路检测和预算查询重复做 4~8 次，
@@ -1278,6 +1280,7 @@ static var _transport_team: int = -1
 # 每个队伍、每一帧的运载船水域缓存；避免双方交替时反复扫描运载船。
 static var _team_transport: Dictionary = {}  # team -> {frame, water}
 static var _mountain_edge: Dictionary = {}   # 紧贴普通山壁的格子，见 MOUNTAIN_EDGE_COST
+static var _water_edge: Dictionary = {}      # 紧邻深水/浅滩的地面格，见 WATER_EDGE_COST
 static var _mountain_edge_bm_id: int = -1
 # 导航缓存按“战场 + 建筑版本 + 队伍 + 水军”共享：同一方 100 个单位
 # 不再各自扫描一万格建图，首发单位建一次，其余直接复用只读数组。
@@ -1299,6 +1302,7 @@ func _ensure_static_caches(bm: RTSBattleManager) -> void:
 		_wall_ver = bm._wall_cache_version
 	if _mountain_edge_bm_id != bm_id:
 		_rebuild_mountain_edge(bm)
+		_rebuild_water_edge(bm)
 		_mountain_edge_bm_id = bm_id
 	var team: int = _army.team
 	var pack = _team_static.get(team)
@@ -1422,6 +1426,29 @@ func _rebuild_mountain_edge(bm: RTSBattleManager) -> void:
 					if tx >= 0 and ty >= 0 and tx < size and ty < size:
 						_mountain_edge[Vector2i(tx, ty)] = true
 
+# 标记“地面与水面的边缘”：只给岸上的可行走格加成本，水格本身仍按原规则处理。
+# 这样单位不会为了省一格距离贴着岸线/河湾尖角走，减少落水校验和贴边卡住。
+func _rebuild_water_edge(bm: RTSBattleManager) -> void:
+	_water_edge.clear()
+	var size: int = RTSConfig.MAP_SIZE
+	for y in range(size):
+		for x in range(size):
+			if bm.get_terrain_at_grid(x, y) != 0:
+				continue
+			for dx in range(-1, 2):
+				for dy in range(-1, 2):
+					if dx == 0 and dy == 0:
+						continue
+					var tx: int = x + dx
+					var ty: int = y + dy
+					if tx < 0 or ty < 0 or tx >= size or ty >= size:
+						continue
+					if bm.get_terrain_at_grid(tx, ty) == 2:
+						_water_edge[Vector2i(x, y)] = true
+						break
+				if _water_edge.has(Vector2i(x, y)):
+					break
+
 # 直线可达时直接返回目标点，不跑 A*。
 # 后期大规模交战时绝大多数单位都在开阔地追击，真正需要绕墙/绕水的只是少数；
 # 如果每个单位都跑 A*，固定预算很快被填满，后面的请求只能无限排队。
@@ -1456,8 +1483,8 @@ func _try_direct_path(bm: RTSBattleManager, target_pos: Vector3, stop_range: flo
 			continue
 		if _is_cliff_between_tiles(bm, prev_tile, tile):
 			return []
-		# 中间格若紧贴山壁，直线走过去会擦山角；交给 A* 按山脚成本绕开。
-		if tile != goal_tile and _mountain_edge.has(tile):
+		# 中间格若紧贴山壁/水边，直线走过去会擦边；交给 A* 按边缘成本绕开。
+		if tile != goal_tile and (_mountain_edge.has(tile) or _water_edge.has(tile)):
 			return []
 		# 终点格允许是墙/资源中心（近战会在攻击距离停下）；中间格必须可通行。
 		if tile != goal_tile:
@@ -1834,6 +1861,9 @@ func _get_terrain_cost(tile: Vector2i, bm: RTSBattleManager, wall_cache: Diction
 	# 山脚平地加高成本，避免格心路线贴着山壁擦角；缓坡/台地仍能通过。
 	if not _army.water_capable and cost < 999.0 and _mountain_edge.has(tile):
 		cost += MOUNTAIN_EDGE_COST
+	# 岸线格同样加价，让 A* 与直线检测都倾向于离水边稍远。
+	if not _army.water_capable and cost < 999.0 and _water_edge.has(tile):
+		cost += WATER_EDGE_COST
 	return cost
 
 func _get_tile_height(tile: Vector2i, bm: RTSBattleManager) -> float:
@@ -1963,3 +1993,4 @@ func _gather_standoff_point(target_pos: Vector3) -> Vector3:
 	# 站位点比阈值再往里 0.05 米，避免浮点误差导致“差一点点不算到”而反复微调
 	var aim: float = maxf(stand_dist - 0.05, 0.0)
 	return Vector3(target_pos.x, _army.global_position.y, target_pos.z) + dir.normalized() * aim
+
