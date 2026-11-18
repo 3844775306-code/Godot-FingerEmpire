@@ -90,7 +90,7 @@ func create_lobby(lobby_type: int = 2):
 	if not steam_initialized:
 		return
 	lobby_state = LobbyState.CREATING
-	_steam.createLobby(lobby_type, MAX_MEMBERS - NetworkManager.red_ai_count - NetworkManager.blue_ai_count)
+	_steam.createLobby(lobby_type, MAX_MEMBERS)
 
 func _on_lobby_created(connect: int, id: int):
 	if connect == 1:

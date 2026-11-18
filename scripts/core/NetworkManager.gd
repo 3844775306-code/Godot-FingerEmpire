@@ -3,6 +3,17 @@ extends Node
 
 static var red_ai_count: int = 0
 static var blue_ai_count: int = 0
+# 联机大厅席位：红蓝两排，每个席位要么是 -1（AI 托管），要么是玩家 peer_id。
+# 服务器是唯一权威，客户端通过 _client_sync_lobby_seats 收到完整副本。
+const LOBBY_TEAM_RED: int = 0
+const LOBBY_TEAM_BLUE: int = 1
+const LOBBY_AI_SEAT: int = -1
+const LOBBY_MAX_SEATS_PER_TEAM: int = 3
+var lobby_seats: Dictionary = {
+	LOBBY_TEAM_RED: [LOBBY_AI_SEAT],
+	LOBBY_TEAM_BLUE: [1],
+}
+signal lobby_seats_changed()
 enum Mode { NONE, SERVER, CLIENT }
 var mode: int = Mode.NONE
 # Variant：Steam 传输需要动态实例化 GDExtension 类，Web 构建中该类不存在。
@@ -51,6 +62,177 @@ static func get_total_slots() -> int:
 # 需要的人类玩家数（总槽位 - AI 数量）
 static func get_max_players() -> int:
 	return get_total_slots() - red_ai_count - blue_ai_count
+
+# ---------- 联机大厅席位 ----------
+func _reset_lobby_seats() -> void:
+	lobby_seats = {
+		LOBBY_TEAM_RED: [LOBBY_AI_SEAT],
+		LOBBY_TEAM_BLUE: [1],
+	}
+	_sync_lobby_ai_counts()
+	lobby_seats_changed.emit()
+
+func _sync_lobby_ai_counts() -> void:
+	red_ai_count = 0
+	blue_ai_count = 0
+	for v in lobby_seats.get(LOBBY_TEAM_RED, []):
+		if int(v) == LOBBY_AI_SEAT:
+			red_ai_count += 1
+	for v in lobby_seats.get(LOBBY_TEAM_BLUE, []):
+		if int(v) == LOBBY_AI_SEAT:
+			blue_ai_count += 1
+
+func get_lobby_team_size(team: int) -> int:
+	return (lobby_seats.get(team, []) as Array).size()
+
+func get_lobby_slot_count() -> int:
+	return get_lobby_team_size(LOBBY_TEAM_RED) + get_lobby_team_size(LOBBY_TEAM_BLUE)
+
+# 席位数量决定实际模式：每队 1/2/3 个席位，对应 1v1/2v2/3v3。
+func refresh_mode_from_lobby() -> void:
+	var max_side: int = maxi(get_lobby_team_size(LOBBY_TEAM_RED), get_lobby_team_size(LOBBY_TEAM_BLUE))
+	if max_side <= 1:
+		selected_mode = GameMode.ONEvONE
+	elif max_side == 2:
+		selected_mode = GameMode.TWOVTWO
+	else:
+		selected_mode = GameMode.THREEvTHREE
+
+func get_seat_occupant(team: int, index: int) -> int:
+	var arr: Array = lobby_seats.get(team, [])
+	if index < 0 or index >= arr.size():
+		return -2
+	return int(arr[index])
+
+func get_peer_seat(peer_id: int) -> Dictionary:
+	for team in [LOBBY_TEAM_RED, LOBBY_TEAM_BLUE]:
+		var arr: Array = lobby_seats.get(team, [])
+		for i in range(arr.size()):
+			if int(arr[i]) == peer_id:
+				return {"team": team, "index": i}
+	return {}
+
+func get_peer_seat_team(peer_id: int) -> int:
+	var seat := get_peer_seat(peer_id)
+	if seat.is_empty():
+		return -1
+	return int(seat.get("team", -1))
+
+func get_local_peer_id() -> int:
+	if multiplayer.multiplayer_peer == null:
+		return 1
+	return multiplayer.get_unique_id()
+
+func get_seated_peer_ids() -> Array:
+	var out: Array = []
+	for team in [LOBBY_TEAM_RED, LOBBY_TEAM_BLUE]:
+		for v in lobby_seats.get(team, []):
+			if int(v) >= 1 and not out.has(int(v)):
+				out.append(int(v))
+	return out
+
+# 大厅里所有已连接的真人（房主 + 远程客户端）是否都有席位。
+func get_unseated_peers() -> Array:
+	var out: Array = []
+	var seated := {}
+	for pid in get_seated_peer_ids():
+		seated[pid] = true
+	if not seated.has(1):
+		out.append(1)
+	for pid in multiplayer.get_peers():
+		if not seated.has(int(pid)):
+			out.append(int(pid))
+	return out
+
+func all_humans_seated() -> bool:
+	return get_unseated_peers().is_empty()
+
+func add_lobby_seat(team: int) -> bool:
+	if mode != Mode.SERVER:
+		return false
+	if team != LOBBY_TEAM_RED and team != LOBBY_TEAM_BLUE:
+		return false
+	var arr: Array = lobby_seats.get(team, [])
+	if arr.size() >= LOBBY_MAX_SEATS_PER_TEAM:
+		return false
+	arr.append(LOBBY_AI_SEAT)
+	_after_lobby_seat_change()
+	return true
+
+func remove_lobby_seat(team: int) -> bool:
+	if mode != Mode.SERVER:
+		return false
+	if team != LOBBY_TEAM_RED and team != LOBBY_TEAM_BLUE:
+		return false
+	var arr: Array = lobby_seats.get(team, [])
+	if arr.size() <= 1:
+		return false
+	# 只允许移除末尾的空席位；有人进驻的席位不能直接删掉。
+	if int(arr[arr.size() - 1]) != LOBBY_AI_SEAT:
+		return false
+	arr.pop_back()
+	_after_lobby_seat_change()
+	return true
+
+# 房主在大厅里调整某队席位数（模式按钮预设也走这里）。
+func set_lobby_seat_count(team: int, count: int) -> void:
+	if mode != Mode.NONE and mode != Mode.SERVER:
+		return
+	if team != LOBBY_TEAM_RED and team != LOBBY_TEAM_BLUE:
+		return
+	count = clampi(count, 1, LOBBY_MAX_SEATS_PER_TEAM)
+	var arr: Array = lobby_seats.get(team, [])
+	while arr.size() < count:
+		arr.append(LOBBY_AI_SEAT)
+	while arr.size() > count:
+		if int(arr[arr.size() - 1]) != LOBBY_AI_SEAT:
+			break
+		arr.pop_back()
+	_after_lobby_seat_change()
+
+func take_lobby_seat(peer_id: int, team: int, index: int) -> bool:
+	if mode != Mode.SERVER:
+		return false
+	if team != LOBBY_TEAM_RED and team != LOBBY_TEAM_BLUE:
+		return false
+	var arr: Array = lobby_seats.get(team, [])
+	if index < 0 or index >= arr.size():
+		return false
+	var occupant := int(arr[index])
+	if occupant != LOBBY_AI_SEAT and occupant != peer_id:
+		return false
+	# 一个玩家只能占一个席位；换席位时把旧席位退回 AI。
+	for t in [LOBBY_TEAM_RED, LOBBY_TEAM_BLUE]:
+		var row: Array = lobby_seats.get(t, [])
+		for i in range(row.size()):
+			if int(row[i]) == peer_id:
+				row[i] = LOBBY_AI_SEAT
+	arr[index] = peer_id
+	_after_lobby_seat_change()
+	return true
+
+func _free_lobby_peer(peer_id: int) -> void:
+	var changed := false
+	for t in [LOBBY_TEAM_RED, LOBBY_TEAM_BLUE]:
+		var row: Array = lobby_seats.get(t, [])
+		for i in range(row.size()):
+			if int(row[i]) == peer_id:
+				row[i] = LOBBY_AI_SEAT
+				changed = true
+	if changed:
+		_after_lobby_seat_change()
+
+func _after_lobby_seat_change() -> void:
+	_sync_lobby_ai_counts()
+	refresh_mode_from_lobby()
+	lobby_seats_changed.emit()
+	_broadcast_lobby_seats()
+
+func _broadcast_lobby_seats() -> void:
+	if mode != Mode.SERVER:
+		return
+	for pid in multiplayer.get_peers():
+		_client_sync_lobby_seats.rpc_id(int(pid), lobby_seats.duplicate(true))
 static var use_steam: bool = false
 enum TransportMode { ENET, WEBSOCKET }
 static var use_websocket: bool = false
@@ -204,7 +386,8 @@ func _configure_steam_low_latency():
 
 func start_steam_server():
 	use_steam = true
-	max_players = get_max_players()
+	# 连接上限按最多 3v3 席位给足，房主之后增删席位不需要重开服务器。
+	max_players = RTSConfig.MAX_PLAYERS
 	var impl = SteamManager.get_implementation_info()
 	print("[Steam] Starting P2P server, impl=", impl)
 	peer = _new_steam_peer()
@@ -222,6 +405,7 @@ func start_steam_server():
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.SERVER
 	game_started = false
+	_reset_lobby_seats()
 	print("[Steam] P2P server started, Steam ID: ", SteamManager.get_my_steam_id(), " peers=", multiplayer.get_peers())
 
 func start_client_steam(host_steam_id: int = 0):
@@ -285,7 +469,7 @@ func start_server():
 	if OS.has_feature("web"):
 		emit_signal("connection_failed", "浏览器版不能创建服务器，请使用 PC 或专用服务器")
 		return
-	max_players = get_max_players()
+	max_players = RTSConfig.MAX_PLAYERS - 1
 	var err = peer.create_server(PORT, max_players)
 	if err != OK:
 		emit_signal("connection_failed", "创建服务器失败: " + str(err))
@@ -293,6 +477,7 @@ func start_server():
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.SERVER
 	game_started = false
+	_reset_lobby_seats()
 	print("服务器已启动，等待连接...")
 	_upnp_setup()
 
@@ -307,7 +492,7 @@ func start_ws_server(enable_upnp: bool = true) -> bool:
 		emit_signal("connection_failed", "浏览器版不能创建服务器，请使用 PC 或专用服务器")
 		return false
 	use_websocket = true
-	max_players = get_max_players()
+	max_players = RTSConfig.MAX_PLAYERS
 	ws_peer = WebSocketMultiplayerPeer.new()
 	_configure_ws_peer(ws_peer)
 	var err = ws_peer.create_server(WS_PORT)
@@ -317,6 +502,7 @@ func start_ws_server(enable_upnp: bool = true) -> bool:
 	multiplayer.multiplayer_peer = ws_peer
 	mode = Mode.SERVER
 	game_started = false
+	_reset_lobby_seats()
 	print("WebSocket 服务器已启动，端口: ", WS_PORT)
 	if enable_upnp:
 		_upnp_setup()
@@ -399,6 +585,8 @@ func _on_peer_connected(id):
 	if mode == Mode.SERVER:
 		emit_signal("player_joined", id)
 		player_count_updated.emit()
+		# 新客户端进入房间后立即收到完整席位表，才能看到并点击空席位。
+		_client_sync_lobby_seats.rpc_id(int(id), lobby_seats.duplicate(true))
 	if mode == Mode.CLIENT:
 		send_nation_choice.rpc_id(1, GameSettings.player_nation)
 		print("已发送国家选择: ", GameSettings.player_nation)
@@ -406,6 +594,8 @@ func _on_peer_connected(id):
 func _on_peer_disconnected(id):
 	print("玩家已断开: ", id)
 	if mode == Mode.SERVER:
+		# 断线玩家的席位立即退回 AI，否则房主会一直卡在“等待进驻”。
+		_free_lobby_peer(int(id))
 		emit_signal("player_left", id)
 		player_count_updated.emit()
 
@@ -418,6 +608,8 @@ func _on_connection_failed():
 func _on_connected_to_server():
 	print("[NetworkManager] ENet connected to server OK!")
 	emit_signal("connection_success")
+	# 与服务器广播形成双保险：客户端主动拉一次当前席位表。
+	request_lobby_sync.rpc_id(1)
 
 func _on_server_disconnected():
 	print("[NetworkManager] ENet server disconnected")
@@ -431,50 +623,43 @@ func leave_game() -> void:
 	mode = Mode.NONE
 	game_started = false
 	_scene_ready_peers.clear()
+	_reset_lobby_seats()
 
 func can_start_game() -> bool:
 	if not mode == Mode.SERVER:
 		return false
 	if game_started:
 		return false
+	# 所有已连接真人都必须已经占好席位；空席位由 AI 托管。
+	if not all_humans_seated():
+		return false
 	if use_steam:
+		# 有远程玩家时必须有 P2P 连接，避免 Steam 大厅人数到位但 P2P 未连上。
 		var lobby_count = SteamManager.lobby_members.size()
-		var peer_count = multiplayer.get_peers().size()
-		var need_humans = max_players
-		# 如果所有人类槽都只需要房主自己（AI 填满其他），不需要 P2P 对等连接
-		if need_humans <= 1:
-			return true
-		# 多人：需要大厅人数到位 + P2P 连接已建立
-		return lobby_count >= need_humans and peer_count > 0
-	# 非 Steam 模式：对等连接 + 房主自身 >= 需要人数
-	return (multiplayer.get_peers().size() + 1) >= max_players
+		if lobby_count > 1 and multiplayer.get_peers().is_empty():
+			return false
+	return true
 
 func get_connected_count() -> int:
 	return (multiplayer.get_peers().size() + 1) if mode == Mode.SERVER else 0
 
 func get_max_humans() -> int:
-	return max_players
+	# 兼容旧调用：大厅总席位就是可进驻人数上限。
+	return get_lobby_slot_count()
 
 func get_block_reason() -> String:
 	if not mode == Mode.SERVER:
 		return "Not the server host"
 	if game_started:
 		return "Game already started"
+	var missing := get_unseated_peers()
+	if not missing.is_empty():
+		return "等待所有玩家进驻（还有 %d 人未选择席位）" % missing.size()
 	if use_steam:
 		var lobby_count = SteamManager.lobby_members.size()
-		var peer_count = multiplayer.get_peers().size()
-		if max_players <= 1:
-			return ""  # 可以开始
-		if lobby_count < max_players:
-			return "Waiting for players (%d/%d in lobby)" % [lobby_count, max_players]
-		if peer_count == 0:
+		if lobby_count > 1 and multiplayer.get_peers().is_empty():
 			return "P2P not connected — check Steam network"
-		return ""  # 可以开始
-	else:
-		var count = multiplayer.get_peers().size() + 1
-		if count < max_players:
-			return "Waiting for players (%d/%d connected)" % [count, max_players]
-		return ""  # 可以开始
+	return ""  # 可以开始
 
 # 团队模式地图更大：必须在场景加载前设定——Ground 在自己 _ready（子节点先于场景根）里就按当时尺寸生成
 func _apply_map_size_for_mode() -> void:
@@ -489,6 +674,9 @@ func start_game():
 	_scene_ready_peers.clear()
 	_map_ready_peers.clear()
 	_initial_ready_peers.clear()
+	refresh_mode_from_lobby()
+	_sync_lobby_ai_counts()
+	max_players = get_lobby_slot_count()
 	_apply_map_size_for_mode()
 	print("[NetworkManager] Starting game, use_steam=", use_steam, " peers=", multiplayer.get_peers().size())
 	if use_steam:
@@ -823,3 +1011,31 @@ func send_nation_choice(nation: int):
 		pending_nations[peer_id] = nation  # 始终缓存（场景可能尚未加载）
 		var battle = _get_battle()
 		if battle: battle.assign_nation(peer_id, nation)
+
+# ---------- 联机大厅席位 RPC ----------
+@rpc("authority", "call_remote", "reliable")
+func _client_sync_lobby_seats(seats: Dictionary):
+	if mode != Mode.CLIENT:
+		return
+	lobby_seats = seats.duplicate(true)
+	_sync_lobby_ai_counts()
+	refresh_mode_from_lobby()
+	lobby_seats_changed.emit()
+
+@rpc("any_peer", "call_remote", "reliable")
+func request_lobby_seat(team: int, index: int):
+	if mode != Mode.SERVER:
+		return
+	var peer_id := multiplayer.get_remote_sender_id()
+	if peer_id == 0:
+		peer_id = 1
+	take_lobby_seat(peer_id, team, index)
+
+@rpc("any_peer", "call_remote", "reliable")
+func request_lobby_sync():
+	if mode != Mode.SERVER:
+		return
+	var peer_id := multiplayer.get_remote_sender_id()
+	if peer_id <= 0:
+		return
+	_client_sync_lobby_seats.rpc_id(peer_id, lobby_seats.duplicate(true))

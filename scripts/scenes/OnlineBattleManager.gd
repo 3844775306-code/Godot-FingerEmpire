@@ -403,66 +403,61 @@ func _finish_loading(peers: Array) -> void:
 
 # ---------- 1v1 初始化 ----------
 func _init_1v1():
-	# 等待所需数量的远程客户端（max_players 已减去 AI）
-	var needed = maxi(0, NetworkManager.max_players - 1)
-	while multiplayer.get_peers().size() < needed:
-		await get_tree().process_frame
+	# 席位在开局前已经由大厅确定：房主坐哪边、远程玩家坐哪边都按席位表来，
+	# 不再用“房主一定蓝、远程一定红”的旧假设。
+	var host_seat := NetworkManager.get_peer_seat(1)
+	var host_team: int = int(host_seat.get("team", RTSConfig.Team.BLUE))
+	if host_team != RTSConfig.Team.BLUE and host_team != RTSConfig.Team.RED:
+		host_team = RTSConfig.Team.BLUE
+	var enemy_team: int = RTSConfig.Team.RED if host_team == RTSConfig.Team.BLUE else RTSConfig.Team.BLUE
 
-	var peers = multiplayer.get_peers()
+	var peers: Array = []
+	for pid in multiplayer.get_peers():
+		if int(NetworkManager.get_peer_seat_team(int(pid))) == enemy_team:
+			peers.append(int(pid))
 	peers.sort()
-	# 1v1 默认 team_nations[RED] 来自单机菜单的 enemy_nation；有远程玩家时
-	# 必须等远程客户端自己的国家选择，不能拿房主的单机设置冒充，否则国家会错位。
-	if peers.is_empty():
-		team_nations[RTSConfig.Team.RED] = GameSettings.enemy_nation
-	else:
-		team_nations[RTSConfig.Team.RED] = -1
 
-	# 房主 (peer_id=1) → BLUE
-	player_teams[1] = RTSConfig.Team.BLUE
-	player_info[1] = {"team": RTSConfig.Team.BLUE, "slot": 0, "alive": true, "is_ai": false}
+	# 房主
+	player_teams[1] = host_team
+	var host_nation: int = int(NetworkManager.pending_nations.get(1, GameSettings.player_nation))
+	player_info[1] = {
+		"team": host_team, "slot": 0, "alive": true, "is_ai": false,
+		"color": RTSConfig.COLOR_POOL[host_team], "nation": host_nation,
+	}
 	player_resources[1] = {"gold":100, "wood":100, "stone":100, "food":100, "oil":0}
 	player_population[1] = {"current": 3, "max": 20}
-	if NetworkManager.pending_nations.has(1):
-		pending_nations[1] = NetworkManager.pending_nations[1]
-	if pending_nations.has(1):
-		team_nations[RTSConfig.Team.BLUE] = pending_nations[1]
-		pending_nations.erase(1)
+	team_nations[host_team] = host_nation
+
+	# 对面席位：有人就等他的国家选择；空席位由 AI 托管。
+	var enemy_row: Array = NetworkManager.lobby_seats.get(enemy_team, [])
+	var enemy_occupant: int = int(enemy_row[0]) if not enemy_row.is_empty() else NetworkManager.LOBBY_AI_SEAT
+	if enemy_occupant >= 1 and not multiplayer.get_peers().has(enemy_occupant):
+		enemy_occupant = NetworkManager.LOBBY_AI_SEAT
+	var enemy_nation := -1
+	if enemy_occupant >= 1:
+		player_teams[enemy_occupant] = enemy_team
+		player_resources[enemy_occupant] = {"gold":100, "wood":100, "stone":100, "food":100, "oil":0}
+		player_population[enemy_occupant] = {"current": 3, "max": 20}
+		while not NetworkManager.pending_nations.has(enemy_occupant):
+			await get_tree().process_frame
+		enemy_nation = int(NetworkManager.pending_nations[enemy_occupant])
 	else:
-		team_nations[RTSConfig.Team.BLUE] = GameSettings.player_nation
-	# 远程客户端 → RED
-	for i in range(peers.size()):
-		var team = RTSConfig.Team.RED
-		player_teams[peers[i]] = team
-		player_resources[peers[i]] = {"gold":100, "wood":100, "stone":100, "food":100, "oil":0}
-		player_population[peers[i]] = {"current": 3, "max": 20}
-		if NetworkManager.pending_nations.has(peers[i]):
-			pending_nations[peers[i]] = NetworkManager.pending_nations[peers[i]]
-		if pending_nations.has(peers[i]):
-			team_nations[team] = pending_nations[peers[i]]
-			pending_nations.erase(peers[i])
+		enemy_nation = _pick_random_nation_excluding(host_nation)
+	team_nations[enemy_team] = enemy_nation
 
 	# 等客户端把战斗场景加载完再发地图：数据早到会被丢弃，客户端就会黑屏
 	await NetworkManager.wait_clients_scene_ready(peers)
-	# 发送地图数据
 	_send_map_data(peers)
-	# 等所有客户端真正把地图应用完再开始跑服务器逻辑，避免双方画面不同步
 	await NetworkManager.wait_clients_map_ready(peers)
-	# 通知队伍
 	for pid in peers:
 		NetworkManager._notify_team.rpc_id(pid, player_teams[pid])
-	# 等待国家选择
-	await _wait_for_nations_1v1()
-	# 开始游戏
-	has_game_started = true
-	
 
-	_init_entities_deferred()   # 父类的实体生成（会用到 team_nations）
-	# 修正 owner_peer_id（包含房主 peer_id=1）
+	has_game_started = true
+	_init_entities_deferred()   # 父类实体生成会使用已经确定的 team_nations
 	for pid in player_teams.keys():
 		var team = player_teams[pid]
 		var castle = get_castle_by_team(team)
 		if castle: castle.owner_peer_id = pid
-		# 登记每个玩家的国家，实体颜色/战报按 owner 查国家时才能拿到正确值。
 		_owner_nations[int(pid)] = int(team_nations.get(team, -1))
 	_player_colors.clear()
 	for pid in player_teams.keys():
@@ -479,6 +474,17 @@ func _init_1v1():
 	set_process(true)
 	set_physics_process(true)
 	broadcast_enabled = true
+
+# 随机一个不与指定国家重复的 AI 国家。
+func _pick_random_nation_excluding(exclude: int) -> int:
+	var pool: Array = []
+	for n in range(RTSConfig.Nation.size()):
+		if n != exclude:
+			pool.append(n)
+	if pool.is_empty():
+		return RTSConfig.Nation.VIKING
+	return int(pool[SimRandom.randi() % pool.size()])
+
 # ---- 颜色调试 ----
 var _color_debug_done: bool = false
 func _debug_print_colors():
@@ -490,11 +496,6 @@ func _debug_print_colors():
 		print("[ColorDebug] peer=%d team=%s slot=%d color=%s" % [pid, "BLUE" if info.team == RTSConfig.Team.BLUE else "RED", info.slot, str(info.color)])
 	#print("[ColorDebug] all_player_colors dict: ", all_player_colors if "all_player_colors" in locals() else "(not built yet)")
 	print("[ColorDebug] =========================")
-func _wait_for_nations_1v1():
-	while true:
-		if team_nations[RTSConfig.Team.BLUE] != -1 and team_nations[RTSConfig.Team.RED] != -1:
-			return
-		await get_tree().process_frame
 
 # ---------- 组队模式初始化（2v2 / 3v3 共用） ----------
 func _init_team_mode():
@@ -519,101 +520,59 @@ func _init_team_mode():
 	map_node._ready()
 	# 确保 terrain_grid 已经填充
 	print("[服务器] 组队地图已重建，尺寸:", RTSConfig.MAP_SIZE, " 地形网格大小:", map_node.terrain_grid.size())
-	# 计算所需人类玩家数量
 
-	var team_size = NetworkManager.get_team_size()
-	var red_slots_free = team_size - NetworkManager.red_ai_count
-	var blue_slots_free = team_size - NetworkManager.blue_ai_count
-	var required_humans = red_slots_free + blue_slots_free
-	var required_remote = maxi(0, required_humans - 1)  # 减去房主
+	NetworkManager.refresh_mode_from_lobby()
+	var blue_row: Array = NetworkManager.lobby_seats.get(RTSConfig.Team.BLUE, [])
+	var red_row: Array = NetworkManager.lobby_seats.get(RTSConfig.Team.RED, [])
+	# 先建所有真人，AI 国家选择时才能避开真人已选国家。
+	var real_pids: Array = []
+	for team in [RTSConfig.Team.RED, RTSConfig.Team.BLUE]:
+		var row: Array = red_row if team == RTSConfig.Team.RED else blue_row
+		for slot in range(row.size()):
+			var occupant: int = int(row[slot])
+			if occupant < 1:
+				continue
+			# 远程玩家必须等到他的国家选择；房主用本地缓存/设置兜底。
+			var nation: int = 0
+			if occupant == 1:
+				nation = int(NetworkManager.pending_nations.get(1, GameSettings.player_nation))
+			else:
+				while not NetworkManager.pending_nations.has(occupant):
+					await get_tree().process_frame
+				nation = int(NetworkManager.pending_nations[occupant])
+			player_info[occupant] = {
+				"team": team, "slot": slot, "alive": true,
+				"color": _pick_player_color(team, slot),
+				"nation": nation, "is_ai": false,
+			}
+			player_resources[occupant] = { "gold": 100, "wood": 100, "stone": 100, "food": 100, "oil": 0 }
+			player_population[occupant] = { "current": 3, "max": 20 }
+			if occupant != 1:
+				real_pids.append(occupant)
+			print("[组队] 玩家 ", occupant, " 进驻队伍 ", "红" if team == RTSConfig.Team.RED else "蓝", " 席位 ", slot)
 
-	print("[组队] 需要人类玩家数:", required_humans, " 远程:", required_remote)
+	# 再按席位补 AI：空席位默认由 AI 托管。
+	for team in [RTSConfig.Team.RED, RTSConfig.Team.BLUE]:
+		var row: Array = red_row if team == RTSConfig.Team.RED else blue_row
+		for slot in range(row.size()):
+			if int(row[slot]) >= 1:
+				continue
+			var ai_id := _generate_ai_id(team, slot)
+			_create_ai_player(ai_id, team, slot)
+			print("[组队] 空席位改由 AI 托管, peer_id=", ai_id, " slot=", slot)
 
-	# 等待足够的人类玩家连接
-	while multiplayer.get_peers().size() < required_remote:
-		await get_tree().process_frame
-
-	var peers = multiplayer.get_peers()
-	peers.sort()
-
-	var red_assigned = 0
-	var blue_assigned = 0
-
-	# ---------- 房主 (peer_id=1) 分配 ----------
-	var host_team = RTSConfig.Team.RED if red_slots_free > 0 else RTSConfig.Team.BLUE
-	player_info[1] = {
-		"team": host_team, "slot": 0, "alive": true,
-		"color": _pick_player_color(host_team, 0),
-		"nation": NetworkManager.pending_nations.get(1, GameSettings.player_nation),
-		"is_ai": false,
-	}
-	player_resources[1] = {"gold":100, "wood":100, "stone":100, "food":100, "oil":0}
-	player_population[1] = {"current": 3, "max": 20}
-	if host_team == RTSConfig.Team.RED: red_assigned += 1
-	else: blue_assigned += 1
-	print("[组队] 房主 peer_id=1 队伍", "红" if host_team == RTSConfig.Team.RED else "蓝")
-
-	# 组队模式同样不能先给远程玩家填默认国家：等每个客户端把他选的国家发到
-	# 服务器后再建 player_info / 生成城堡，避免“选中国却出生维京”的错位。
-	for pid in peers:
-		while not NetworkManager.pending_nations.has(pid):
-			await get_tree().process_frame
-		pending_nations[pid] = int(NetworkManager.pending_nations[pid])
-
-	# ---------- 分配远程人类玩家 ----------
-	for i in range(peers.size()):
-		var team: int
-		if red_assigned < red_slots_free and (red_assigned <= blue_assigned or blue_assigned >= blue_slots_free):
-			team = RTSConfig.Team.RED
-		else:
-			team = RTSConfig.Team.BLUE
-
-		var slot = red_assigned if team == RTSConfig.Team.RED else blue_assigned
-		var color = _pick_player_color(team, slot)   # 与队友同色系，按槽位区分明度
-		var nation = pending_nations.get(peers[i], 0)
-
-		player_info[peers[i]] = {
-			"team": team, "slot": slot, "alive": true,
-			"color": color, "nation": nation,
-			"is_ai": false,
-		}
-		player_resources[peers[i]] = { "gold": 100, "wood": 100, "stone": 100, "food": 100, "oil": 0 }
-		player_population[peers[i]] = { "current": 3, "max": 20 }
-
-		if team == RTSConfig.Team.RED:
-			red_assigned += 1
-		else:
-			blue_assigned += 1
-
-		print("[组队] 分配人类 ", peers[i], " 到队伍 ", "红" if team == RTSConfig.Team.RED else "蓝", " 槽位", slot)
-
-	# ---------- 补充 AI 玩家（完全按照菜单设置的数量） ----------
-	# 红方 AI
-	for i in range(NetworkManager.red_ai_count):
-		if red_assigned >= team_size: break   # 保险
-		var ai_id = _generate_ai_id(RTSConfig.Team.RED, red_assigned)
-		_create_ai_player(ai_id, RTSConfig.Team.RED, red_assigned)
-		red_assigned += 1
-		print("[组队] 添加红方AI, peer_id=", ai_id, " slot=", red_assigned-1)
-
-	# 蓝方 AI
-	for i in range(NetworkManager.blue_ai_count):
-		if blue_assigned >= team_size: break
-		var ai_id = _generate_ai_id(RTSConfig.Team.BLUE, blue_assigned)
-		_create_ai_player(ai_id, RTSConfig.Team.BLUE, blue_assigned)
-		blue_assigned += 1
-		print("[组队] 添加蓝方AI, peer_id=", ai_id, " slot=", blue_assigned-1)
-
-	print("[组队] 最终分配: 红方", red_assigned, "人, 蓝方", blue_assigned, "人")
+	# team_nations 只做无 owner 实体的兜底：优先取该队第一个真人的国家。
+	for team in [RTSConfig.Team.RED, RTSConfig.Team.BLUE]:
+		for pid in player_info.keys():
+			var info: Dictionary = player_info[pid]
+			if int(info.get("team", -1)) == team and not bool(info.get("is_ai", false)):
+				team_nations[team] = int(info.get("nation", -1))
+				break
+	print("[组队] 最终分配: 红方", red_row.size(), "席位, 蓝方", blue_row.size(), "席位, 远程真人", real_pids.size())
 
 	# 广播颜色、地图、队伍信息等（保持不变）
 	var all_player_colors = {}
 	# 只向真实远程客户端发送（跳过 AI 合成 peer_id 与房主自己）
-	var real_pids: Array = []
-	for pid in player_info.keys():
-		if not player_info[pid].is_ai and int(pid) != 1:
-			real_pids.append(pid)
-	# 等客户端战斗场景就绪后再下发颜色/地图/队伍，否则客户端会因数据早到而黑屏
 	await NetworkManager.wait_clients_scene_ready(real_pids)
 	for pid in player_info.keys():
 		all_player_colors[pid] = player_info[pid].color

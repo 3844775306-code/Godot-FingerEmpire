@@ -2903,11 +2903,11 @@ func _init_entities_deferred():
 	var map = $Map
 	if not map: return
 
-	# 单机随机到红方时，玩家使用红方出生点、敌方使用蓝方出生点；
-	# 这样海岸登陆等非对称地图也会随机决定玩家在海岛还是外周。
+	# 玩家在红方时使用红方出生点、敌方使用蓝方出生点；联机席位也允许
+	# 房主坐红方，因此这里不再只对单机生效。
 	var host_pos = map.player_castle_pos
 	var foe_pos = map.enemy_castle_pos
-	if not is_online and get_host_team() == RTSConfig.Team.RED:
+	if get_host_team() == RTSConfig.Team.RED:
 		host_pos = map.enemy_castle_pos
 		foe_pos = map.player_castle_pos
 	player_castle_pos = host_pos

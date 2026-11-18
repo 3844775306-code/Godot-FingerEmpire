@@ -4,11 +4,17 @@ const MapPresets = preload("res://scripts/map/MapPresets.gd")
 const MapSelectDialog = preload("res://scripts/ui/MapSelectDialog.gd")
 
 var nation_select: OptionButton
-var red_ai_spin: SpinBox
-var blue_ai_spin: SpinBox
 var mode_1v1_btn: Button
 var mode_2v2_btn: Button
 var mode_3v3_btn: Button
+# 联机席位卡片（红蓝两排）
+var seat_board_root: VBoxContainer
+var seat_card_boxes: Dictionary = {}
+var seat_hint: Label
+var seat_add_btns: Dictionary = {}
+var seat_remove_btns: Dictionary = {}
+var _room_joined: bool = false
+var _seat_board_mobile: bool = false
 var status_label: Label
 var ip_input: LineEdit
 var enet_toggle_btn: Button
@@ -51,6 +57,7 @@ func _ready():
 	SteamManager.game_starting.connect(_on_steam_game_starting)
 	WebTunnel.tunnel_ready.connect(_on_web_tunnel_ready)
 	WebTunnel.tunnel_failed.connect(_on_web_tunnel_failed)
+	NetworkManager.lobby_seats_changed.connect(_refresh_seat_board)
 	# Hide old scene nodes
 	var old = get_node_or_null("Panel")
 	if old: old.visible = false
@@ -73,6 +80,7 @@ func _ready():
 		add_child(OrientationReload.new())
 		_build_mobile_ui()
 		_apply_web_defaults()
+		_refresh_seat_board()
 		return
 
 	# 桌面/网页：按实际画布铺满，不再把表单缩在中间 1300×700 的面板里。
@@ -81,6 +89,7 @@ func _ready():
 	position = Vector2.ZERO
 	_build_desktop_ui()
 	_apply_web_defaults()
+	_refresh_seat_board()
 
 func _build_desktop_ui() -> void:
 	# 全屏暖黑背景（羊皮纸皇庭底色）
@@ -185,24 +194,7 @@ func _build_desktop_ui() -> void:
 	mode_3v3_btn.pressed.connect(func(): _select_mode(NetworkManager.GameMode.THREEvTHREE))
 	mode_row.add_child(mode_3v3_btn)
 
-	c1.add_child(_online_label("AI 玩家", 18))
-	var ai_row = HBoxContainer.new()
-	ai_row.add_theme_constant_override("separation", 10)
-	c1.add_child(ai_row)
-	red_ai_spin = SpinBox.new()
-	red_ai_spin.min_value = 0; red_ai_spin.max_value = 2; red_ai_spin.value = 0
-	red_ai_spin.prefix = "红方 AI  "
-	red_ai_spin.custom_minimum_size = Vector2(0, 52)
-	red_ai_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_spin(red_ai_spin)
-	ai_row.add_child(red_ai_spin)
-	blue_ai_spin = SpinBox.new()
-	blue_ai_spin.min_value = 0; blue_ai_spin.max_value = 2; blue_ai_spin.value = 0
-	blue_ai_spin.prefix = "蓝方 AI  "
-	blue_ai_spin.custom_minimum_size = Vector2(0, 52)
-	blue_ai_spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_style_spin(blue_ai_spin)
-	ai_row.add_child(blue_ai_spin)
+	_build_seat_board(c1, false)
 
 	c1.add_child(_online_label("选择国家", 18))
 	nation_select = OptionButton.new()
@@ -393,6 +385,177 @@ func _build_desktop_ui() -> void:
 	NetworkManager.player_count_updated.connect(_on_player_count_changed)
 	UITheme.fade_in(body, 0.35)
 
+# ---------- 联机席位卡片 ----------
+func _build_seat_board(parent: Node, mobile: bool) -> void:
+	_seat_board_mobile = mobile
+	seat_board_root = VBoxContainer.new()
+	seat_board_root.add_theme_constant_override("separation", 6 if mobile else 8)
+	parent.add_child(seat_board_root)
+
+	var title_size := 22 if mobile else 26
+	seat_board_root.add_child(UITheme.make_section_title("🪑 联机席位（房主可增减）", UITheme.GOLD, title_size))
+	seat_hint = Label.new()
+	seat_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	UITheme.apply_label(seat_hint, 13 if mobile else 15, Color(UITheme.STONE).lightened(0.3))
+	seat_board_root.add_child(seat_hint)
+
+	for team in [NetworkManager.LOBBY_TEAM_RED, NetworkManager.LOBBY_TEAM_BLUE]:
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 6)
+		seat_board_root.add_child(line)
+
+		var name_label := Label.new()
+		name_label.text = "红方" if team == NetworkManager.LOBBY_TEAM_RED else "蓝方"
+		name_label.custom_minimum_size = Vector2(54 if mobile else 72, 0)
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		UITheme.apply_label(name_label, 15 if mobile else 17,
+			Color(0.95, 0.42, 0.34) if team == NetworkManager.LOBBY_TEAM_RED else Color(0.42, 0.66, 0.98))
+		line.add_child(name_label)
+
+		var cards := HBoxContainer.new()
+		cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cards.add_theme_constant_override("separation", 6)
+		line.add_child(cards)
+		seat_card_boxes[team] = cards
+
+		var add_btn := _make_btn("+", Color(0.16, 0.42, 0.22), Vector2.ZERO,
+			Vector2(38 if mobile else 42, 64 if mobile else 80), "muted")
+		add_btn.custom_minimum_size = Vector2(38 if mobile else 42, 64 if mobile else 80)
+		add_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		add_btn.tooltip_text = "增加一个席位（默认 AI 托管）"
+		add_btn.pressed.connect(_on_seat_add_pressed.bind(team))
+		line.add_child(add_btn)
+		seat_add_btns[team] = add_btn
+
+		var remove_btn := _make_btn("−", Color(0.48, 0.18, 0.16), Vector2.ZERO,
+			Vector2(38 if mobile else 42, 64 if mobile else 80), "muted")
+		remove_btn.custom_minimum_size = Vector2(38 if mobile else 42, 64 if mobile else 80)
+		remove_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		remove_btn.tooltip_text = "移除末尾空席位（有人进驻的席位不能移除）"
+		remove_btn.pressed.connect(_on_seat_remove_pressed.bind(team))
+		line.add_child(remove_btn)
+		seat_remove_btns[team] = remove_btn
+
+	seat_board_root.visible = false
+
+func _lobby_room_joined() -> bool:
+	if NetworkManager.mode == NetworkManager.Mode.SERVER:
+		return true
+	if NetworkManager.mode != NetworkManager.Mode.CLIENT:
+		return false
+	if _room_joined:
+		return true
+	var mp = NetworkManager.multiplayer.multiplayer_peer
+	return mp != null and mp.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+func _refresh_seat_board() -> void:
+	if seat_board_root == null or not is_instance_valid(seat_board_root):
+		return
+	var joined := _lobby_room_joined()
+	seat_board_root.visible = joined
+	if not joined:
+		return
+
+	var host := NetworkManager.mode == NetworkManager.Mode.SERVER
+	var local_id := NetworkManager.get_local_peer_id()
+	var client_mode := NetworkManager.mode == NetworkManager.Mode.CLIENT
+	var missing := 0
+	if host:
+		missing = NetworkManager.get_unseated_peers().size()
+	if mode_1v1_btn:
+		mode_1v1_btn.disabled = client_mode
+		mode_2v2_btn.disabled = client_mode
+		mode_3v3_btn.disabled = client_mode
+		mode_1v1_btn.button_pressed = NetworkManager.selected_mode == NetworkManager.GameMode.ONEvONE
+		mode_2v2_btn.button_pressed = NetworkManager.selected_mode == NetworkManager.GameMode.TWOVTWO
+		mode_3v3_btn.button_pressed = NetworkManager.selected_mode == NetworkManager.GameMode.THREEvTHREE
+	if host:
+		seat_hint.text = "空席位默认由 AI 托管；点击空席位可进驻或换边。全员进驻后才能开始。"
+	else:
+		seat_hint.text = "点击空席位进驻，空席位由 AI 托管。等待房主开始游戏。"
+	if missing > 0:
+		seat_hint.text += "\n还有 %d 名玩家未进驻。" % missing
+	else:
+		seat_hint.text += "\n所有玩家已进驻。" if host else ""
+
+	for team in [NetworkManager.LOBBY_TEAM_RED, NetworkManager.LOBBY_TEAM_BLUE]:
+		var arr: Array = NetworkManager.lobby_seats.get(team, [])
+		var box: HBoxContainer = seat_card_boxes.get(team, null)
+		if box == null:
+			continue
+		for child in box.get_children():
+			box.remove_child(child)
+			child.queue_free()
+		var team_color := Color(0.58, 0.20, 0.16) if team == NetworkManager.LOBBY_TEAM_RED else Color(0.18, 0.32, 0.62)
+		for i in range(arr.size()):
+			var occupant := int(arr[i])
+			var title := "空席位\nAI 托管\n点击进驻"
+			if occupant >= 1:
+				if occupant == 1:
+					title = "房主\n%s %d" % ["红方" if team == NetworkManager.LOBBY_TEAM_RED else "蓝方", i + 1]
+				elif occupant == local_id:
+					title = "你\n%s %d" % ["红方" if team == NetworkManager.LOBBY_TEAM_RED else "蓝方", i + 1]
+				else:
+					title = "玩家 %d\n%s %d" % [occupant, "红方" if team == NetworkManager.LOBBY_TEAM_RED else "蓝方", i + 1]
+			var card := _make_btn(title, team_color, Vector2.ZERO,
+				Vector2(96 if _seat_board_mobile else 116, 76 if _seat_board_mobile else 84), "tint")
+			card.custom_minimum_size = Vector2(96 if _seat_board_mobile else 116, 76 if _seat_board_mobile else 84)
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_theme_font_size_override("font_size", 12 if _seat_board_mobile else 14)
+			card.disabled = occupant >= 1 and occupant != local_id
+			card.pressed.connect(_on_seat_card_pressed.bind(team, i))
+			box.add_child(card)
+
+		var add_btn: Button = seat_add_btns.get(team, null)
+		var remove_btn: Button = seat_remove_btns.get(team, null)
+		if add_btn:
+			add_btn.visible = host
+			add_btn.disabled = arr.size() >= NetworkManager.LOBBY_MAX_SEATS_PER_TEAM
+		if remove_btn:
+			remove_btn.visible = host
+			remove_btn.disabled = arr.size() <= 1 or int(arr[arr.size() - 1]) != NetworkManager.LOBBY_AI_SEAT
+
+	_update_start_button()
+
+func _update_start_button() -> void:
+	if start_game_btn == null or not is_instance_valid(start_game_btn):
+		return
+	if NetworkManager.mode != NetworkManager.Mode.SERVER:
+		start_game_btn.visible = false
+		return
+	start_game_btn.visible = true
+	var seated := NetworkManager.get_seated_peer_ids().size()
+	var total := NetworkManager.get_connected_count()
+	start_game_btn.text = "开始游戏（已进驻 %d/%d 人）" % [seated, total]
+	start_game_btn.disabled = not NetworkManager.can_start_game()
+
+func _on_seat_card_pressed(team: int, index: int) -> void:
+	if not _lobby_room_joined():
+		return
+	var local_id := NetworkManager.get_local_peer_id()
+	var occupant := NetworkManager.get_seat_occupant(team, index)
+	if occupant != NetworkManager.LOBBY_AI_SEAT and occupant != local_id:
+		return
+	if NetworkManager.mode == NetworkManager.Mode.SERVER:
+		NetworkManager.take_lobby_seat(1, team, index)
+	elif NetworkManager.mode == NetworkManager.Mode.CLIENT:
+		NetworkManager.request_lobby_seat.rpc_id(1, team, index)
+
+func _on_seat_add_pressed(team: int) -> void:
+	if NetworkManager.mode != NetworkManager.Mode.SERVER:
+		return
+	if not NetworkManager.add_lobby_seat(team):
+		if status_label:
+			status_label.text = "该队席位已达上限（最多 3 个）。"
+
+func _on_seat_remove_pressed(team: int) -> void:
+	if NetworkManager.mode != NetworkManager.Mode.SERVER:
+		return
+	if not NetworkManager.remove_lobby_seat(team):
+		if status_label:
+			status_label.text = "只能移除末尾空席位，且每队至少保留 1 个。"
+
 func _online_panel() -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UITheme.card_style(UITheme.GOLD))
@@ -515,19 +678,7 @@ func _build_mobile_ui() -> void:
 	record_check.button_pressed = GameSettings.replay_enabled
 	vb.add_child(record_check)
 
-	sec.call("🤖 AI 玩家")
-	red_ai_spin = SpinBox.new()
-	red_ai_spin.min_value = 0; red_ai_spin.max_value = 2; red_ai_spin.value = 0
-	red_ai_spin.prefix = "红方 AI:   "
-	red_ai_spin.custom_minimum_size = Vector2(0, btn_h)
-	_style_spin_mobile(red_ai_spin, fs_body)
-	vb.add_child(red_ai_spin)
-	blue_ai_spin = SpinBox.new()
-	blue_ai_spin.min_value = 0; blue_ai_spin.max_value = 2; blue_ai_spin.value = 0
-	blue_ai_spin.prefix = "蓝方 AI:  "
-	blue_ai_spin.custom_minimum_size = Vector2(0, btn_h)
-	_style_spin_mobile(blue_ai_spin, fs_body)
-	vb.add_child(blue_ai_spin)
+	_build_seat_board(vb, true)
 
 	sec.call("🏳️ 选择国家")
 	nation_select = OptionButton.new()
@@ -770,17 +921,23 @@ func _make_btn(text: String, color: Color, pos: Vector2, size: Vector2, kind: St
 	return btn
 
 func _select_mode(mode: int):
+	if NetworkManager.mode == NetworkManager.Mode.CLIENT:
+		return
 	NetworkManager.selected_mode = mode
 	mode_1v1_btn.button_pressed = (mode == NetworkManager.GameMode.ONEvONE)
 	mode_2v2_btn.button_pressed = (mode == NetworkManager.GameMode.TWOVTWO)
 	mode_3v3_btn.button_pressed = (mode == NetworkManager.GameMode.THREEvTHREE)
-	# AI 数量上限随每队人数调整（3v3 每队最多 3 个 AI），并收缩当前值防止越界
-	var max_ai = NetworkManager.get_team_size()
-	red_ai_spin.max_value = max_ai
-	blue_ai_spin.max_value = max_ai
-	red_ai_spin.value = mini(int(red_ai_spin.value), max_ai)
-	blue_ai_spin.value = mini(int(blue_ai_spin.value), max_ai)
+	# 模式按钮作为席位预设：1V1 每队 1 席，2V2 每队 2 席，3V3 每队 3 席。
+	var target := 1 if mode == NetworkManager.GameMode.ONEvONE else NetworkManager.get_team_size()
+	NetworkManager.set_lobby_seat_count(NetworkManager.LOBBY_TEAM_RED, target)
+	NetworkManager.set_lobby_seat_count(NetworkManager.LOBBY_TEAM_BLUE, target)
 	_update_map_availability(true)
+	_refresh_seat_board()
+
+func _apply_mode_seat_preset() -> void:
+	var target := 1 if NetworkManager.selected_mode == NetworkManager.GameMode.ONEvONE else NetworkManager.get_team_size()
+	NetworkManager.set_lobby_seat_count(NetworkManager.LOBBY_TEAM_RED, target)
+	NetworkManager.set_lobby_seat_count(NetworkManager.LOBBY_TEAM_BLUE, target)
 
 # ---------- 战场地形（特殊地图仅 1V1，跟随房主选择） ----------
 func _open_map_dialog() -> void:
@@ -901,10 +1058,18 @@ func _on_transport_changed(use_ws: bool):
 		if status_label:
 			status_label.text = "ENet 房使用主机 IP 连接；网页玩家请切换到 WebSocket。\n"
 
+func _selected_mode_from_buttons() -> int:
+	if mode_2v2_btn and mode_2v2_btn.button_pressed:
+		return NetworkManager.GameMode.TWOVTWO
+	if mode_3v3_btn and mode_3v3_btn.button_pressed:
+		return NetworkManager.GameMode.THREEvTHREE
+	return NetworkManager.GameMode.ONEvONE
+
 func _on_create_server_pressed():
 	GameSettings.replay_enabled = record_check != null and record_check.button_pressed
 	GameSettings.replay_mode = "snapshot"
 	_apply_local_nation_choice()
+	NetworkManager.selected_mode = _selected_mode_from_buttons()
 	if OS.has_feature("web"):
 		status_label.text = "浏览器版不能创建服务器；请在 PC/服务器端启动 WebSocket 主机后，打开邀请链接加入。"
 		return
@@ -912,16 +1077,13 @@ func _on_create_server_pressed():
 	if NetworkManager.use_websocket and WebTunnel.running and _web_room_share_url != "":
 		_show_web_room_dialog()
 		return
-	NetworkManager.red_ai_count = int(red_ai_spin.value)
-	NetworkManager.blue_ai_count = int(blue_ai_spin.value)
 	if NetworkManager.use_websocket:
 		if NetworkManager.mode != NetworkManager.Mode.SERVER:
 			if not NetworkManager.start_ws_server(false):
 				status_label.text = "WebSocket 服务器启动失败，端口 8080 可能被占用。"
 				return
+		_apply_mode_seat_preset()
 		status_label.text = "WS 服务器已启动 (端口 8080)\n正在生成网页玩家可用的 wss 链接..."
-		start_game_btn.visible = true
-		start_game_btn.text = "开始游戏 (1 名玩家)"
 		# 复用已存在的隧道；否则启动 Cloudflare Quick Tunnel
 		if WebTunnel.running and WebTunnel.wss_url != "":
 			_on_web_tunnel_ready(WebTunnel.wss_url, WebTunnel.share_url)
@@ -934,18 +1096,11 @@ func _on_create_server_pressed():
 			WebTunnel.start(NetworkManager.WS_PORT)
 	else:
 		NetworkManager.start_server()
+		_apply_mode_seat_preset()
 		status_label.text = "服务器已启动 (端口 9000)\nUPnP 映射进行中..."
-		start_game_btn.visible = true
-		start_game_btn.text = "开始游戏 (1 名玩家)"
-	# 网页房需要等网页玩家加入后再手动开始；不能因为 AI 填满就自动开战，
-	# 否则大厅会直接切走，主机来不及把邀请链接发给别人。
-	if not NetworkManager.use_websocket and NetworkManager.can_start_game():
-		status_label.text = "全部由AI填充，自动开始..."
-		await get_tree().create_timer(0.5).timeout
-		var reason = NetworkManager.start_game()
-		if reason != "":
-			status_label.text = "启动失败: %s" % reason
-			status_label.add_theme_color_override("font_color", UITheme.ALERT_WARNING)
+	# 大厅现在由房主手动开战：先让房主增删席位，等所有真人进驻后再点开始。
+	_update_start_button()
+	_refresh_seat_board()
 
 func _on_join_game_pressed():
 	GameSettings.replay_enabled = false
@@ -966,8 +1121,15 @@ func _on_join_game_pressed():
 		NetworkManager.start_client(addr)
 	status_label.text = "正在连接 %s..." % addr
 
-func _on_connected(): status_label.text = "已连接!"
-func _on_failed(reason): status_label.text = "连接失败: " + reason
+func _on_connected():
+	_room_joined = true
+	status_label.text = "已进入房间，请点击空席位进驻。"
+	_refresh_seat_board()
+
+func _on_failed(reason):
+	_room_joined = false
+	status_label.text = "连接失败: " + reason
+	_refresh_seat_board()
 
 func _on_upnp_ready(ip: String):
 	if NetworkManager.use_websocket:
@@ -1063,8 +1225,7 @@ func _on_steam_failed(reason: String):
 	steam_status.add_theme_color_override("font_color", UITheme.ALERT_DANGER)
 
 func _on_steam_create_lobby():
-	NetworkManager.red_ai_count = int(red_ai_spin.value)
-	NetworkManager.blue_ai_count = int(blue_ai_spin.value)
+	NetworkManager.selected_mode = _selected_mode_from_buttons()
 	SteamManager.create_lobby()
 	steam_status.text = "创建房间中..."
 
@@ -1073,14 +1234,13 @@ func _on_steam_lobby_created(lobby_id: int):
 	steam_status.add_theme_color_override("font_color", UITheme.ALERT_INFO)
 	steam_leave_btn.visible = true
 	NetworkManager.start_steam_server()
-	start_game_btn.visible = true
-	var count = SteamManager.lobby_members.size()
-	var need = NetworkManager.get_max_humans()
-	start_game_btn.text = "开始游戏 (%d/%d 名玩家)" % [count, need]
+	_apply_mode_seat_preset()
+	_update_start_button()
+	_refresh_seat_board()
 	var my_sid = SteamManager.get_my_steam_id()
 	SteamManager.set_lobby_data("host_sid", str(my_sid))
 	print("[OnlineMenu] Stored host Steam ID: ", my_sid)
-	status_label.text = "Steam P2P 房间就绪! 等待玩家加入..."
+	status_label.text = "Steam P2P 房间就绪! 等待玩家进入并选择席位..."
 	steam_status.text = steam_status.text + "\nSteam P2P - 无需端口"
 
 func _on_steam_search_lobbies():
@@ -1143,18 +1303,10 @@ func _update_steam_player_count():
 		return
 	if NetworkManager.mode != NetworkManager.Mode.SERVER:
 		return
-	var count = SteamManager.lobby_members.size()
-	var need = NetworkManager.get_max_humans()
-	var peer_count = multiplayer.get_peers().size()
-	start_game_btn.visible = true
-	start_game_btn.text = "开始游戏 (%d/%d 名玩家)" % [count, need]
+	_update_start_button()
+	_refresh_seat_board()
 	var ready = NetworkManager.can_start_game()
-	start_game_btn.disabled = not ready
-	# 显示 P2P 连接状态
-	if need > 1 and peer_count == 0 and count >= need:
-		status_label.text = "房间已满! 等待 P2P 连接..."
-		status_label.add_theme_color_override("font_color", UITheme.ALERT_WARNING)
-	elif not ready:
+	if not ready:
 		var reason = NetworkManager.get_block_reason()
 		if reason != "":
 			status_label.text = reason
@@ -1206,26 +1358,13 @@ func _on_start_game_pressed():
 func _on_player_count_changed():
 	print("[OnlineMenu] player_count_changed fired")
 	var count = NetworkManager.get_connected_count()
-	var need = NetworkManager.get_max_humans()
-	var ready = NetworkManager.can_start_game()
-	var reason = NetworkManager.get_block_reason()
-	print("[OnlineMenu] count=", count, " need=", need, " ready=", ready, " mode=", NetworkManager.mode)
-	if count > 0 or NetworkManager.mode == NetworkManager.Mode.SERVER:
-		start_game_btn.visible = true
-		start_game_btn.text = "开始游戏 (%d/%d 名玩家)" % [count, need]
-		start_game_btn.disabled = not ready
-	if ready and not NetworkManager.game_started and not NetworkManager.use_websocket:
-		status_label.text = "所有玩家到齐，自动开始..."
-		start_game_btn.disabled = true  # 防止重复点击
-		await get_tree().create_timer(0.5).timeout
-		_apply_local_nation_choice()
-		var start_reason = NetworkManager.start_game()
-		if start_reason != "":
-			status_label.text = "启动失败: %s" % start_reason
-			status_label.add_theme_color_override("font_color", UITheme.ALERT_WARNING)
-			start_game_btn.disabled = false
-	if not ready and reason != "":
-		status_label.text = reason
+	print("[OnlineMenu] count=", count, " mode=", NetworkManager.mode)
+	_update_start_button()
+	_refresh_seat_board()
+	if NetworkManager.mode == NetworkManager.Mode.SERVER:
+		var reason = NetworkManager.get_block_reason()
+		if reason != "" and not NetworkManager.game_started:
+			status_label.text = reason
 	print("[OnlineMenu] button updated: ", start_game_btn.text)
 
 func _on_steam_game_starting():
