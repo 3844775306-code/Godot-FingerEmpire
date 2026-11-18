@@ -600,7 +600,80 @@ func _make_menu_button(text: String, pos: Vector2, kind: String) -> Button:
 			btn.add_theme_color_override("font_hover_color", Color(UITheme.GOLD, 1.0))
 			btn.add_theme_color_override("font_pressed_color", UITheme.GOLD.lightened(0.2))
 		_: UITheme.apply_muted_button(btn, UITheme.FONT_XXL)
+	_premiumize_button(btn, kind)
 	return btn
+
+# 给主菜单按钮加厚：金属描边、内高光、底部暗边、金色投影与按压反馈。
+func _premiumize_button(btn: Button, kind: String) -> void:
+	var accent := UITheme.GOLD
+	match kind:
+		"book": accent = UITheme.SAPPHIRE
+		"danger": accent = UITheme.VERMILION
+		"muted": accent = Color(UITheme.STONE).lightened(0.25)
+	for state in ["normal", "hover", "pressed"]:
+		var raw = btn.get_theme_stylebox(state)
+		if raw is StyleBoxFlat:
+			var s := raw.duplicate() as StyleBoxFlat
+			if kind == "primary":
+				if state == "normal": s.bg_color = UITheme.GOLD.darkened(0.10)
+				elif state == "hover": s.bg_color = UITheme.GOLD.lightened(0.04)
+			s.set_border_width_all(3)
+			s.border_color = accent.lightened(0.22) if state != "pressed" else accent.darkened(0.12)
+			s.shadow_color = Color(accent, 0.26 if state != "pressed" else 0.12)
+			s.shadow_size = 13 if state != "pressed" else 5
+			s.shadow_offset = Vector2(0, 6 if state != "pressed" else 2)
+			s.content_margin_top = 8
+			s.content_margin_bottom = 10
+			btn.add_theme_stylebox_override(state, s)
+
+	var rim := Panel.new()
+	rim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rim.offset_left = 3
+	rim.offset_top = 3
+	rim.offset_right = -3
+	rim.offset_bottom = -3
+	var rim_style := StyleBoxFlat.new()
+	rim_style.bg_color = Color(0, 0, 0, 0)
+	rim_style.border_color = Color(accent.lightened(0.35), 0.52)
+	rim_style.set_border_width_all(1)
+	rim_style.set_corner_radius_all(10)
+	rim.add_theme_stylebox_override("panel", rim_style)
+	rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(rim)
+
+	var gloss := ColorRect.new()
+	gloss.color = Color(1, 1, 1, 0.13)
+	gloss.anchor_right = 1.0
+	gloss.anchor_bottom = 0.38
+	gloss.offset_left = 8
+	gloss.offset_top = 5
+	gloss.offset_right = -8
+	gloss.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gloss.modulate.a = 0.55
+	btn.add_child(gloss)
+
+	var bevel := ColorRect.new()
+	bevel.color = Color(0.02, 0.02, 0.04, 0.28)
+	bevel.anchor_top = 0.82
+	bevel.anchor_right = 1.0
+	bevel.anchor_bottom = 1.0
+	bevel.offset_left = 8
+	bevel.offset_right = -8
+	bevel.offset_bottom = -5
+	bevel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(bevel)
+
+	btn.button_down.connect(func(): btn.modulate = Color(0.82, 0.82, 0.86))
+	btn.button_up.connect(func(): btn.modulate = Color.WHITE)
+	btn.mouse_entered.connect(func():
+		gloss.modulate.a = 1.0
+		rim.modulate = Color(1.18, 1.12, 0.92)
+	)
+	btn.mouse_exited.connect(func():
+		gloss.modulate.a = 0.55
+		rim.modulate = Color.WHITE
+		btn.modulate = Color.WHITE
+	)
 
 ## 命令模式分段切换样式
 func _set_cmd_toggle(btn: Button, on: bool) -> void:
