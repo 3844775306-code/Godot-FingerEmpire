@@ -406,7 +406,7 @@ func _build_seat_board(parent: Node, mobile: bool) -> void:
 
 		var name_label := Label.new()
 		name_label.text = "红方" if team == NetworkManager.LOBBY_TEAM_RED else "蓝方"
-		name_label.custom_minimum_size = Vector2(54 if mobile else 72, 0)
+		name_label.custom_minimum_size = Vector2(44 if mobile else 72, 0)
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		UITheme.apply_label(name_label, 15 if mobile else 17,
@@ -420,8 +420,8 @@ func _build_seat_board(parent: Node, mobile: bool) -> void:
 		seat_card_boxes[team] = cards
 
 		var add_btn := _make_btn("+", Color(0.16, 0.42, 0.22), Vector2.ZERO,
-			Vector2(38 if mobile else 42, 64 if mobile else 80), "muted")
-		add_btn.custom_minimum_size = Vector2(38 if mobile else 42, 64 if mobile else 80)
+			Vector2(34 if mobile else 42, 58 if mobile else 80), "muted")
+		add_btn.custom_minimum_size = Vector2(34 if mobile else 42, 58 if mobile else 80)
 		add_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		add_btn.tooltip_text = "增加一个席位（默认 AI 托管）"
 		add_btn.pressed.connect(_on_seat_add_pressed.bind(team))
@@ -429,8 +429,8 @@ func _build_seat_board(parent: Node, mobile: bool) -> void:
 		seat_add_btns[team] = add_btn
 
 		var remove_btn := _make_btn("−", Color(0.48, 0.18, 0.16), Vector2.ZERO,
-			Vector2(38 if mobile else 42, 64 if mobile else 80), "muted")
-		remove_btn.custom_minimum_size = Vector2(38 if mobile else 42, 64 if mobile else 80)
+			Vector2(34 if mobile else 42, 58 if mobile else 80), "muted")
+		remove_btn.custom_minimum_size = Vector2(34 if mobile else 42, 58 if mobile else 80)
 		remove_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		remove_btn.tooltip_text = "移除末尾空席位（有人进驻的席位不能移除）"
 		remove_btn.pressed.connect(_on_seat_remove_pressed.bind(team))
@@ -500,14 +500,29 @@ func _refresh_seat_board() -> void:
 					title = "你\n%s %d" % ["红方" if team == NetworkManager.LOBBY_TEAM_RED else "蓝方", i + 1]
 				else:
 					title = "玩家 %d\n%s %d" % [occupant, "红方" if team == NetworkManager.LOBBY_TEAM_RED else "蓝方", i + 1]
+			var cell := VBoxContainer.new()
+			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cell.add_theme_constant_override("separation", 2)
 			var card := _make_btn(title, team_color, Vector2.ZERO,
-				Vector2(96 if _seat_board_mobile else 116, 76 if _seat_board_mobile else 84), "tint")
-			card.custom_minimum_size = Vector2(96 if _seat_board_mobile else 116, 76 if _seat_board_mobile else 84)
+				Vector2(78 if _seat_board_mobile else 116, 58 if _seat_board_mobile else 70), "tint")
+			card.custom_minimum_size = Vector2(78 if _seat_board_mobile else 116, 58 if _seat_board_mobile else 70)
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			card.add_theme_font_size_override("font_size", 12 if _seat_board_mobile else 14)
 			card.disabled = occupant >= 1 and occupant != local_id
 			card.pressed.connect(_on_seat_card_pressed.bind(team, i))
-			box.add_child(card)
+			cell.add_child(card)
+			var diff_opt := OptionButton.new()
+			for label in ["简单", "普通", "困难", "地狱"]:
+				diff_opt.add_item(label)
+			diff_opt.select(clampi(NetworkManager.get_seat_difficulty(team, i), 0, 3))
+			diff_opt.custom_minimum_size = Vector2(78 if _seat_board_mobile else 116, 26)
+			diff_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_style_option(diff_opt, 11 if _seat_board_mobile else 12)
+			diff_opt.disabled = not host
+			diff_opt.tooltip_text = "该席位的托管 AI 难度（玩家掉线时也用它接管）"
+			diff_opt.item_selected.connect(func(idx: int): _on_seat_difficulty_selected(idx, team, i))
+			cell.add_child(diff_opt)
+			box.add_child(cell)
 
 		var add_btn: Button = seat_add_btns.get(team, null)
 		var remove_btn: Button = seat_remove_btns.get(team, null)
@@ -543,6 +558,11 @@ func _on_seat_card_pressed(team: int, index: int) -> void:
 		NetworkManager.take_lobby_seat(1, team, index)
 	elif NetworkManager.mode == NetworkManager.Mode.CLIENT:
 		NetworkManager.request_lobby_seat.rpc_id(1, team, index)
+
+func _on_seat_difficulty_selected(index: int, team: int, seat_index: int) -> void:
+	if NetworkManager.mode != NetworkManager.Mode.SERVER:
+		return
+	NetworkManager.set_seat_difficulty(team, seat_index, index)
 
 func _on_seat_add_pressed(team: int) -> void:
 	if NetworkManager.mode != NetworkManager.Mode.SERVER:

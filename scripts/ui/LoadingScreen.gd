@@ -76,7 +76,12 @@ var _shown_frames: int = 0
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	$Title.add_theme_font_size_override("font_size", 64)
+	$Title.add_theme_color_override("font_color", UITheme.GOLD.lightened(0.2))
+	$Title.add_theme_color_override("font_shadow_color", Color(0.02, 0.03, 0.08, 0.95))
+	$Title.add_theme_constant_override("shadow_offset_x", 3)
+	$Title.add_theme_constant_override("shadow_offset_y", 3)
 	$Subtitle.add_theme_font_size_override("font_size", 24)
+	$Subtitle.add_theme_color_override("font_color", UITheme.PARCHMENT)
 	_tip.add_theme_font_size_override("font_size", 22)
 	_tip.add_theme_color_override("font_color", Color(0.94, 0.9, 0.82))
 	_bg_index = randi() % BACKGROUNDS.size()
@@ -88,6 +93,36 @@ func _ready() -> void:
 	if ResourceLoader.load_threaded_request(target_scene) != OK:
 		# 客户端场景偶尔无法走线程加载；仍保留最短展示时间，避免直接黑屏跳场景。
 		_fallback = true
+	_play_intro()
+
+# Clash Royale 式开场：Logo 弹入、标题发光、底部信息条后浮出。
+func _play_intro() -> void:
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	var title: Label = $Title
+	var subtitle: Label = $Subtitle
+	var bottom: Control = $Bottom
+	title.pivot_offset = title.size * 0.5
+	title.scale = Vector2(0.62, 0.62)
+	title.modulate.a = 0.0
+	subtitle.modulate.a = 0.0
+	bottom.modulate.a = 0.0
+	bottom.position.y += 18.0
+	var t := create_tween()
+	t.set_parallel(true)
+	t.tween_property(title, "scale", Vector2.ONE, 0.62
+		).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(title, "modulate:a", 1.0, 0.3)
+	t.tween_property(subtitle, "modulate:a", 1.0, 0.4).set_delay(0.18)
+	t.tween_property(bottom, "modulate:a", 1.0, 0.35).set_delay(0.32)
+	t.tween_property(bottom, "position:y", bottom.position.y - 18.0, 0.45
+		).set_delay(0.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_bg.pivot_offset = _bg.size * 0.5
+	_bg.scale = Vector2(1.03, 1.03)
+	var drift := create_tween()
+	drift.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	drift.tween_property(_bg, "scale", Vector2.ONE, 8.0)
 
 func _apply_background() -> void:
 	_bg.texture = BACKGROUNDS[_bg_index]

@@ -312,7 +312,8 @@ func deliver_player_resources(peer_id: int, cargo: Dictionary):
 	var mult = 1.0
 	if player_info.get(peer_id, {}).get("is_ai", false):
 		var pinfo = player_info.get(peer_id, {})
-		var diff = GameSettings.red_ai_difficulty if pinfo.get("team", -1) == RTSConfig.Team.RED else GameSettings.blue_ai_difficulty
+		var diff = int(pinfo.get("difficulty",
+			GameSettings.red_ai_difficulty if pinfo.get("team", -1) == RTSConfig.Team.RED else GameSettings.blue_ai_difficulty))
 		if diff == GameSettings.AIDifficulty.NORMAL: mult = 2.0
 		elif diff >= GameSettings.AIDifficulty.HARD: mult = 3.0
 	for type in cargo:
@@ -386,6 +387,8 @@ func _ready():
 	if multiplayer.get_peers().size() > 0:
 		NetworkManager.show_battle_loading("正在等待所有玩家加载…")
 	add_to_group("online_battle_manager")
+	if not NetworkManager.player_left.is_connected(_on_battle_player_left):
+		NetworkManager.player_left.connect(_on_battle_player_left)
 	#set_process_input(false)
 
 	game_mode = NetworkManager.selected_mode
@@ -400,6 +403,51 @@ func _finish_loading(peers: Array) -> void:
 	for pid in peers:
 		NetworkManager.notify_battle_started.rpc_id(pid)
 	NetworkManager.hide_battle_loading()
+
+# 联机对局中玩家掉线：保留他的资源、城堡与单位，立即交给同席位难度的 AI 托管。
+func _on_battle_player_left(peer_id: int) -> void:
+	if not has_game_started or game_over:
+		return
+	for c in get_children():
+		if c is AIController and int(c.my_peer_id) == peer_id:
+			return
+	var team := -1
+	var slot := 0
+	var nation := -1
+	var color := Color.WHITE
+	if player_info.has(peer_id):
+		var info: Dictionary = player_info[peer_id]
+		if bool(info.get("is_ai", false)):
+			return
+		team = int(info.get("team", -1))
+		slot = int(info.get("slot", 0))
+		nation = int(info.get("nation", -1))
+		color = info.get("color", Color.WHITE)
+		info["is_ai"] = true
+		info["difficulty"] = NetworkManager.get_seat_difficulty(team, slot)
+	elif player_teams.has(peer_id):
+		# 1v1 的远程玩家只在 player_teams 里；补一份 player_info 给 AI 查资源/国家。
+		team = int(player_teams[peer_id])
+		nation = int(team_nations.get(team, -1))
+		color = RTSConfig.COLOR_POOL[team] if team >= 0 and team < RTSConfig.COLOR_POOL.size() else Color.WHITE
+		var seat := NetworkManager.get_peer_seat(peer_id)
+		slot = int(seat.get("index", 0))
+		player_info[peer_id] = {
+			"team": team, "slot": slot, "alive": true, "is_ai": true,
+			"color": color, "nation": nation,
+			"difficulty": NetworkManager.get_seat_difficulty(team, slot),
+		}
+	else:
+		return
+	var difficulty := int(player_info[peer_id].get("difficulty",
+		NetworkManager.get_seat_difficulty(team, slot)))
+	var controller := AIController.new()
+	controller.my_peer_id = peer_id
+	controller.my_team = team
+	controller.difficulty_override = difficulty
+	add_child(controller)
+	_show_hud_alert("玩家 %d 掉线，已由 AI 托管" % peer_id,
+		Color(1.0, 0.72, 0.25), -1, team)
 
 # ---------- 1v1 初始化 ----------
 func _init_1v1():
@@ -423,6 +471,7 @@ func _init_1v1():
 	player_info[1] = {
 		"team": host_team, "slot": 0, "alive": true, "is_ai": false,
 		"color": RTSConfig.COLOR_POOL[host_team], "nation": host_nation,
+		"difficulty": NetworkManager.get_seat_difficulty(host_team, 0),
 	}
 	player_resources[1] = {"gold":100, "wood":100, "stone":100, "food":100, "oil":0}
 	player_population[1] = {"current": 3, "max": 20}
@@ -434,6 +483,7 @@ func _init_1v1():
 	if enemy_occupant >= 1 and not multiplayer.get_peers().has(enemy_occupant):
 		enemy_occupant = NetworkManager.LOBBY_AI_SEAT
 	var enemy_nation := -1
+	var enemy_ai_id := -1
 	if enemy_occupant >= 1:
 		player_teams[enemy_occupant] = enemy_team
 		player_resources[enemy_occupant] = {"gold":100, "wood":100, "stone":100, "food":100, "oil":0}
@@ -442,7 +492,12 @@ func _init_1v1():
 			await get_tree().process_frame
 		enemy_nation = int(NetworkManager.pending_nations[enemy_occupant])
 	else:
-		enemy_nation = _pick_random_nation_excluding(host_nation)
+		# 1v1 空席位由真 AI 接管，而不是只放一个不会动的木桩。
+		var ai_id := _generate_ai_id(enemy_team, 0)
+		_create_ai_player(ai_id, enemy_team, 0)
+		player_teams[ai_id] = enemy_team
+		enemy_ai_id = ai_id
+		enemy_nation = int(team_nations.get(enemy_team, -1))
 	team_nations[enemy_team] = enemy_nation
 
 	# 等客户端把战斗场景加载完再发地图：数据早到会被丢弃，客户端就会黑屏
@@ -454,6 +509,11 @@ func _init_1v1():
 
 	has_game_started = true
 	_init_entities_deferred()   # 父类实体生成会使用已经确定的 team_nations
+	if enemy_ai_id >= 0:
+		# 父类给敌方初始农民留了 owner=-1，交给 1v1 AI 后才能被它调度。
+		for e in $Entities.get_children():
+			if e is GameEntity and e.team == enemy_team and e.owner_peer_id == -1:
+				e.owner_peer_id = enemy_ai_id
 	for pid in player_teams.keys():
 		var team = player_teams[pid]
 		var castle = get_castle_by_team(team)
@@ -544,6 +604,7 @@ func _init_team_mode():
 				"team": team, "slot": slot, "alive": true,
 				"color": _pick_player_color(team, slot),
 				"nation": nation, "is_ai": false,
+				"difficulty": NetworkManager.get_seat_difficulty(team, slot),
 			}
 			player_resources[occupant] = { "gold": 100, "wood": 100, "stone": 100, "food": 100, "oil": 0 }
 			player_population[occupant] = { "current": 3, "max": 20 }
@@ -634,13 +695,15 @@ func _pick_ai_nation() -> int:
 
 func _create_ai_player(peer_id: int, team: int, slot: int):
 	var ai_nation = _pick_ai_nation()
+	var difficulty := NetworkManager.get_seat_difficulty(team, slot)
 	player_info[peer_id] = {
 		"team": team,
 		"slot": slot,
 		"alive": true,
 		"is_ai": true,
 		"color": _get_ai_color(team, slot),
-		"nation": ai_nation
+		"nation": ai_nation,
+		"difficulty": difficulty,
 	}
 	player_resources[peer_id] = {
 		"gold": 100, "wood": 100, "stone": 100, "food": 100, "oil": 0
@@ -654,6 +717,7 @@ func _create_ai_player(peer_id: int, team: int, slot: int):
 	var ai_controller = AIController.new()
 	ai_controller.my_peer_id = peer_id
 	ai_controller.my_team = team
+	ai_controller.difficulty_override = difficulty
 	add_child(ai_controller)
 # 玩家/AI 颜色统一按队伍色系分配（蓝队蓝色系、红队红色系，槽位只影响明暗），
 # 避免同队出现一红一蓝的血条与单位颜色

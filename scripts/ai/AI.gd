@@ -29,6 +29,8 @@ enum LateTactic { NONE, HARASS, OVERWHELM, RAID, DEFEND }
 var phase: int = Phase.PRODUCTION
 var timer: float = 0.0
 var think_interval: float = 2.0  # overridden by difficulty in _ready
+# 联机席位难度：-1 表示沿用 GameSettings，>=0 时覆盖本 AI 的难度。
+var difficulty_override: int = -1
 var _decide_cost_scale: float = 1.0  # decide 实测耗时过长时自动拉长间隔（硬件/规模自适应）
 # decide() 内部是十几个 O(实体数) 的阶段。整段一次跑完在 600+ 实体时实测单帧
 # 200~500ms，就是玩家看到的「隔几秒一顿」。这里把它拆成阶段，每帧只跑固定预算，
@@ -2025,7 +2027,9 @@ func _ai_simulation_tick(delta):
 	if not _think_ready:
 		_think_ready = true
 		var diff = GameSettings.ai_difficulty
-		if battle is OnlineBattleManager and my_peer_id != -1:
+		if difficulty_override >= 0:
+			diff = difficulty_override
+		elif battle is OnlineBattleManager and my_peer_id != -1:
 			diff = GameSettings.red_ai_difficulty if my_team == RTSConfig.Team.RED else GameSettings.blue_ai_difficulty
 		if diff == GameSettings.AIDifficulty.EASY: think_interval = 2.0
 		elif diff == GameSettings.AIDifficulty.NORMAL: think_interval = 1.75

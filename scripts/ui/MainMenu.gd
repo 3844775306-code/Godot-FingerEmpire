@@ -22,6 +22,11 @@ var _update_checker: UpdateChecker = null
 var _update_banner: Button = null
 # 手机端滚动列表：有新版时把下载按钮插到最上面
 var _mobile_vb: VBoxContainer = null
+# 主菜单视觉：进入动画用到的标题/卡片与背景光晕
+var _title_label: Label = null
+var _intro_items: Array[Control] = []
+var _menu_glow_a: ColorRect = null
+var _menu_glow_b: ColorRect = null
 
 # 主菜单场景没有战斗内的 TouchGestureRouter：触摸拖动直接驱动 ScrollContainer 滚动
 # （手机点击仍由引擎模拟鼠标完成，这里只管滑动）。
@@ -56,6 +61,7 @@ func _ready():
 		if old_box: old_box.visible = false
 		_build_mobile_layout()
 		_setup_update_check()
+		_play_menu_intro()
 		return
 	# 桌面/网页：按当前实际画布尺寸铺满，宽屏/超宽屏两边不再留黑边。
 	var design_size = Vector2(ceil(vs.x / s), maxf(1400.0, ceil(vs.y / s)))
@@ -65,15 +71,70 @@ func _ready():
 	if old_box: old_box.visible = false
 	_build_desktop_layout()
 	_setup_update_check()
+	_play_menu_intro()
+
+# Clash Royale 风格的开场：标题从略小弹入，卡片依次浮现，背景双色光晕缓慢呼吸。
+func _play_menu_intro() -> void:
+	if _menu_glow_a:
+		var glow := create_tween().set_loops()
+		glow.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		glow.tween_property(_menu_glow_a, "modulate:a", 0.55, 2.4)
+		glow.tween_property(_menu_glow_a, "modulate:a", 1.0, 2.4)
+	if _menu_glow_b:
+		var glow2 := create_tween().set_loops()
+		glow2.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		glow2.tween_property(_menu_glow_b, "modulate:a", 0.45, 2.8)
+		glow2.tween_property(_menu_glow_b, "modulate:a", 1.0, 2.8)
+	if _title_label == null:
+		return
+	await get_tree().process_frame
+	if not is_inside_tree() or _title_label == null:
+		return
+	_title_label.pivot_offset = _title_label.size * 0.5
+	_title_label.scale = Vector2(0.72, 0.72)
+	_title_label.modulate.a = 0.0
+	var title_tween := create_tween()
+	title_tween.set_parallel(true)
+	title_tween.tween_property(_title_label, "scale", Vector2.ONE, 0.58
+		).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	title_tween.tween_property(_title_label, "modulate:a", 1.0, 0.34)
+	for i in range(_intro_items.size()):
+		var item := _intro_items[i]
+		if not is_instance_valid(item):
+			continue
+		item.pivot_offset = item.size * 0.5
+		item.scale = Vector2(0.94, 0.94)
+		item.modulate.a = 0.0
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(item, "modulate:a", 1.0, 0.28).set_delay(0.16 + i * 0.045)
+		tw.tween_property(item, "scale", Vector2.ONE, 0.34
+			).set_delay(0.16 + i * 0.045).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 # ==================== 桌面版：整屏卡片式布局 ====================
 func _build_desktop_layout() -> void:
-	# 全屏暖黑背景（羊皮纸皇庭底色）
+	# 深皇家蓝底 + 金/蓝两团缓慢呼吸的光晕，接近 Clash Royale 大厅的舞台感。
 	var bg = ColorRect.new()
-	bg.color = Color(0.10, 0.08, 0.06)
+	bg.color = Color(0.045, 0.062, 0.12)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 	move_child(bg, 0)
+
+	_menu_glow_a = ColorRect.new()
+	_menu_glow_a.color = Color(0.10, 0.28, 0.62, 0.18)
+	_menu_glow_a.position = Vector2(-260, -220)
+	_menu_glow_a.size = Vector2(1200, 900)
+	_menu_glow_a.rotation = -0.22
+	_menu_glow_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_menu_glow_a)
+	_menu_glow_b = ColorRect.new()
+	_menu_glow_b.color = Color(0.85, 0.62, 0.16, 0.10)
+	_menu_glow_b.position = Vector2(size.x - 760, size.y - 620)
+	_menu_glow_b.size = Vector2(1000, 760)
+	_menu_glow_b.rotation = 0.18
+	_menu_glow_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_menu_glow_b)
 
 	# 顶部皇庭金饰横条
 	var top_bar = ColorRect.new()
@@ -118,6 +179,7 @@ func _build_desktop_layout() -> void:
 
 	var title = Label.new()
 	title.text = "👑 指尖帝国"
+	_title_label = title
 	title.add_theme_font_size_override("font_size", 68)
 	title.add_theme_color_override("font_color", UITheme.GOLD.lightened(0.15))
 	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
@@ -185,6 +247,7 @@ func _build_desktop_layout() -> void:
 		var card = _make_tile_button(data[0], data[1], data[2], data[3], Vector2(0, 300))
 		card.pressed.connect(data[4])
 		primary_grid.add_child(card)
+		_intro_items.append(card)
 		if data[1] == "单人游戏":
 			UITheme.pulse(card, 1.015, 1.2)
 		else:
@@ -214,6 +277,7 @@ func _build_desktop_layout() -> void:
 		card.pressed.connect(data[4])
 		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		side_area.add_child(card)
+		_intro_items.append(card)
 		UITheme.hover_scale(card)
 		if data[1] == "更新日志":
 			_changelog_btn = card
@@ -820,8 +884,9 @@ func _on_quit_pressed():
 
 func _build_mobile_layout() -> void:
 	var bg := ColorRect.new()
-	bg.color = Color(0.10, 0.08, 0.06)
+	bg.color = Color(0.045, 0.062, 0.12)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 
 	var top_bar := ColorRect.new()
@@ -832,6 +897,7 @@ func _build_mobile_layout() -> void:
 
 	var title := Label.new()
 	title.text = "👑 FINGER EMPIRE 👑"
+	_title_label = title
 	title.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	title.offset_top = UILayout.dp(6.0)
 	title.offset_bottom = UILayout.dp(28.0)
@@ -903,6 +969,7 @@ func _build_mobile_layout() -> void:
 		_mobile_style_button(btn, data[3], UILayout.font_dp(11.0))
 		btn.pressed.connect(data[2])
 		action_grid.add_child(btn)
+		_intro_items.append(btn)
 		if String(data[1]) == "更新日志":
 			_changelog_btn = btn
 			_attach_new_badge_mobile(btn)

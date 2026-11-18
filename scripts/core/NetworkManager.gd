@@ -13,6 +13,8 @@ var lobby_seats: Dictionary = {
 	LOBBY_TEAM_RED: [LOBBY_AI_SEAT],
 	LOBBY_TEAM_BLUE: [1],
 }
+# 每个席位独立的托管 AI 难度，key = "team:index"，避免把席位改成复杂字典。
+var lobby_seat_difficulty: Dictionary = {}
 var lobby_seats_synced: bool = false
 signal lobby_seats_changed()
 enum Mode { NONE, SERVER, CLIENT }
@@ -70,9 +72,32 @@ func _reset_lobby_seats() -> void:
 		LOBBY_TEAM_RED: [LOBBY_AI_SEAT],
 		LOBBY_TEAM_BLUE: [1],
 	}
+	lobby_seat_difficulty.clear()
+	for team in [LOBBY_TEAM_RED, LOBBY_TEAM_BLUE]:
+		for i in range((lobby_seats[team] as Array).size()):
+			lobby_seat_difficulty[_seat_key(team, i)] = GameSettings.AIDifficulty.NORMAL
 	lobby_seats_synced = true
 	_sync_lobby_ai_counts()
 	lobby_seats_changed.emit()
+
+func _seat_key(team: int, index: int) -> String:
+	return "%d:%d" % [team, index]
+
+func get_seat_difficulty(team: int, index: int) -> int:
+	return int(lobby_seat_difficulty.get(_seat_key(team, index), GameSettings.AIDifficulty.NORMAL))
+
+func set_seat_difficulty(team: int, index: int, difficulty: int) -> bool:
+	if mode != Mode.SERVER:
+		return false
+	if team != LOBBY_TEAM_RED and team != LOBBY_TEAM_BLUE:
+		return false
+	var arr: Array = lobby_seats.get(team, [])
+	if index < 0 or index >= arr.size():
+		return false
+	lobby_seat_difficulty[_seat_key(team, index)] = clampi(difficulty,
+		GameSettings.AIDifficulty.EASY, GameSettings.AIDifficulty.HELL)
+	_after_lobby_seat_change()
+	return true
 
 func _sync_lobby_ai_counts() -> void:
 	red_ai_count = 0
@@ -158,6 +183,7 @@ func add_lobby_seat(team: int) -> bool:
 	if arr.size() >= LOBBY_MAX_SEATS_PER_TEAM:
 		return false
 	arr.append(LOBBY_AI_SEAT)
+	lobby_seat_difficulty[_seat_key(team, arr.size() - 1)] = GameSettings.AIDifficulty.NORMAL
 	_after_lobby_seat_change()
 	return true
 
@@ -172,6 +198,7 @@ func remove_lobby_seat(team: int) -> bool:
 	# 只允许移除末尾的空席位；有人进驻的席位不能直接删掉。
 	if int(arr[arr.size() - 1]) != LOBBY_AI_SEAT:
 		return false
+	lobby_seat_difficulty.erase(_seat_key(team, arr.size() - 1))
 	arr.pop_back()
 	_after_lobby_seat_change()
 	return true
@@ -186,9 +213,11 @@ func set_lobby_seat_count(team: int, count: int) -> void:
 	var arr: Array = lobby_seats.get(team, [])
 	while arr.size() < count:
 		arr.append(LOBBY_AI_SEAT)
+		lobby_seat_difficulty[_seat_key(team, arr.size() - 1)] = GameSettings.AIDifficulty.NORMAL
 	while arr.size() > count:
 		if int(arr[arr.size() - 1]) != LOBBY_AI_SEAT:
 			break
+		lobby_seat_difficulty.erase(_seat_key(team, arr.size() - 1))
 		arr.pop_back()
 	_after_lobby_seat_change()
 
@@ -234,7 +263,7 @@ func _broadcast_lobby_seats() -> void:
 	if mode != Mode.SERVER:
 		return
 	for pid in multiplayer.get_peers():
-		_client_sync_lobby_seats.rpc_id(int(pid), lobby_seats.duplicate(true))
+		_client_sync_lobby_seats.rpc_id(int(pid), lobby_seats.duplicate(true), lobby_seat_difficulty.duplicate(true))
 static var use_steam: bool = false
 enum TransportMode { ENET, WEBSOCKET }
 static var use_websocket: bool = false
@@ -591,7 +620,7 @@ func _on_peer_connected(id):
 		emit_signal("player_joined", id)
 		player_count_updated.emit()
 		# 新客户端进入房间后立即收到完整席位表，才能看到并点击空席位。
-		_client_sync_lobby_seats.rpc_id(int(id), lobby_seats.duplicate(true))
+		_client_sync_lobby_seats.rpc_id(int(id), lobby_seats.duplicate(true), lobby_seat_difficulty.duplicate(true))
 	if mode == Mode.CLIENT:
 		send_nation_choice.rpc_id(1, GameSettings.player_nation)
 		print("已发送国家选择: ", GameSettings.player_nation)
@@ -599,9 +628,9 @@ func _on_peer_connected(id):
 func _on_peer_disconnected(id):
 	print("玩家已断开: ", id)
 	if mode == Mode.SERVER:
-		# 断线玩家的席位立即退回 AI，否则房主会一直卡在“等待进驻”。
-		_free_lobby_peer(int(id))
+		# 先发掉线事件，让战斗端还能读到该 peer 的席位难度；随后再释放席位。
 		emit_signal("player_left", id)
+		_free_lobby_peer(int(id))
 		player_count_updated.emit()
 
 func _on_connection_failed():
@@ -1019,10 +1048,11 @@ func send_nation_choice(nation: int):
 
 # ---------- 联机大厅席位 RPC ----------
 @rpc("authority", "call_remote", "reliable")
-func _client_sync_lobby_seats(seats: Dictionary):
+func _client_sync_lobby_seats(seats: Dictionary, difficulties: Dictionary = {}):
 	if mode != Mode.CLIENT:
 		return
 	lobby_seats = seats.duplicate(true)
+	lobby_seat_difficulty = difficulties.duplicate(true)
 	lobby_seats_synced = true
 	_sync_lobby_ai_counts()
 	refresh_mode_from_lobby()
@@ -1044,4 +1074,4 @@ func request_lobby_sync():
 	var peer_id := multiplayer.get_remote_sender_id()
 	if peer_id <= 0:
 		return
-	_client_sync_lobby_seats.rpc_id(peer_id, lobby_seats.duplicate(true))
+	_client_sync_lobby_seats.rpc_id(peer_id, lobby_seats.duplicate(true), lobby_seat_difficulty.duplicate(true))
