@@ -27,6 +27,11 @@ var _clock = null
 var _workers: Dictionary = {}   # uid -> snapshot + unit
 var _last_train_at: float = -999.0
 var _last_train_block: String = ""
+var _rebalance_count: int = 0
+var _last_rebalance_at: float = -1.0
+var _last_rebalance_moved: int = 0
+var _last_gather_quota: Dictionary = {}
+var _last_gather_current: Dictionary = {}
 # uid -> 逃跑前的资源点；危险解除后优先回到原资源点。
 var _flee_resume: Dictionary = {}
 # uid -> {unit, building, kind, source, created_at, assigned_at, expires_at}
@@ -36,6 +41,9 @@ var _build_requests: Dictionary = {}
 var _processing_build_request: bool = false
 const BUILD_REQUEST_TTL: float = 30.0
 const BUILD_REQUEST_TRIES: int = 3
+# 每次重排最多改派 2 人：一次把 10 个农民全部换资源会导致现场像“集体抖动”，
+# 而且下个采样点库存变化后配额又会反向跳。
+const REBALANCE_MOVES_PER_TICK: int = 2
 
 func setup(controller) -> void:
 	ai = controller
@@ -66,6 +74,7 @@ func allocate() -> void:
 	_sync_roster()
 	var workers: Array = _live_workers()
 	ai.desired_worker_count = _worker_target_count()
+	_trim_excess_builders(workers)
 
 	# 食物/稀缺资源救急仍然复用旧实现，第 3 阶段再收编。
 	_ports.worker.force_food_workers(workers)
@@ -123,6 +132,40 @@ func _try_train_worker(reason: String) -> bool:
 	_last_train_block = "trained_" + reason
 	return true
 
+func _count_build_orders() -> int:
+	var n: int = 0
+	for uid in _workers:
+		var w = _workers[uid].get("unit")
+		if w != null and is_instance_valid(w) and String(w.current_order) == "build":
+			n += 1
+	return n
+
+# 建造者不得超过总农民的 35%（至少留 2 个，最多 5 个），
+# 否则容易出现“10/12 个农民都在建造、采集人数为 0”的经济停摆。
+func _trim_excess_builders(workers: Array) -> void:
+	var cap: int = clampi(int(ceil(float(workers.size()) * 0.35)), 2, 5)
+	var building_workers: Array = []
+	for w in workers:
+		if not is_instance_valid(w) or w.health <= 0:
+			continue
+		if String(w.current_order) == "build":
+			building_workers.append(w)
+	if building_workers.size() <= cap:
+		return
+	building_workers.sort_custom(func(a, b):
+		return _builder_reservations.has(a.get_instance_id()) and not _builder_reservations.has(b.get_instance_id())
+	)
+	for i in range(cap, building_workers.size()):
+		var w = building_workers[i]
+		var uid: int = w.get_instance_id()
+		_builder_reservations.erase(uid)
+		if w.has_method("_finish_work"):
+			w._finish_work()
+		else:
+			w.current_order = ""
+			w.current_target = null
+			w._work_target_id = -1
+
 # 建造/修理统一从这里领取农民。
 # critical=true 时允许从正在采集的农民里抽 1 个，用于民居/兵营紧急重建。
 func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.0,
@@ -131,6 +174,10 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 		return null
 	_sync_roster()
 	_release_finished_builders()
+	var build_workers: int = _count_build_orders()
+	var builder_cap: int = maxi(2, int(ceil(float(_workers.size()) * 0.35)))
+	if build_workers >= builder_cap and (not critical or build_workers >= builder_cap + 2):
+		return null
 	var now: float = float(_ctx.game_time())
 	var best = null
 	var best_priority: int = 99
@@ -305,6 +352,8 @@ func _release_finished_builders() -> void:
 			var working: bool = b.build_timer > 0.0 or (b.has_method("is_under_repair") and b.is_under_repair())
 			if not working and now - float(rec.get("assigned_at", -1.0)) > BUILDER_ASSIGN_GRACE:
 				_builder_reservations.erase(uid)
+				if String(w.current_order) == "build" and w.has_method("_finish_work"):
+					w._finish_work()
 				continue
 			# 已指派但农民没有真正进入施工/修理（寻路失败、命令被覆盖），释放租约。
 			if now - float(rec.get("assigned_at", -1.0)) > BUILDER_ASSIGN_GRACE:
@@ -320,7 +369,18 @@ func _release_finished_builders() -> void:
 			_builder_reservations.erase(uid)
 			continue
 		if now > float(rec.get("expires_at", now + BUILDER_LEASE)):
-			_builder_reservations.erase(uid)
+			# 农民确实还在施工/修理时续租，不能把仍在干活的建造者从账本里丢掉：
+			# 丢租约后 WorkerDirector 会认为他空闲，但他 current_order 仍是 build，
+			# 最终出现“12 个农民里 10 个角色是 BUILDER、采集人数为 0”。
+			if b != null and is_instance_valid(b) \
+					and (b.build_timer > 0.0 or (b.has_method("is_under_repair") and b.is_under_repair())) \
+					and String(w.current_order) == "build":
+				rec["expires_at"] = now + BUILDER_LEASE
+				_builder_reservations[uid] = rec
+			else:
+				_builder_reservations.erase(uid)
+				if String(w.current_order) == "build" and w.has_method("_finish_work"):
+					w._finish_work()
 
 func has_builder_reservation(builder) -> bool:
 	return builder != null and _builder_reservations.has(builder.get_instance_id())
@@ -533,10 +593,10 @@ func _reassign_full(workers: Array) -> void:
 		if alt != null and not (String(alt.resource_type) in full_types):
 			w.gather_at(alt)
 
-# 每 11 次分配（约 33 秒）按资源缺口做一次配额重排。
+# 每 5 次分配（约 15 秒）按资源缺口做一次小幅配额重排。
 func _periodic_rebalance(workers: Array) -> void:
 	ai.allocate_timers += 1
-	if ai.allocate_timers <= 10:
+	if ai.allocate_timers <= 5:
 		return
 	_ports.worker.consider_warehouse_near_farmer()
 	ai.allocate_timers = 0
@@ -552,19 +612,47 @@ func _periodic_rebalance(workers: Array) -> void:
 		total_weight += float(scarcity[rk])
 	if total_weight <= 0.0:
 		return
+	var gather_workforce: float = float(maxi(1, workers.size() - _count_build_orders()))
+	var new_quota: Dictionary = {}
 	for rk in scarcity:
-		scarcity[rk] = float(scarcity[rk]) / total_weight * float(_worker_target_count())
+		new_quota[rk] = float(scarcity[rk]) / total_weight * gather_workforce
+	# 指数平滑：资源库存会随采集来回波动，配额如果跟着瞬间跳，
+	# 农民会被一会儿全派去石头、一会儿全派去木头。平滑后只做小幅修正。
+	if not _last_gather_quota.is_empty():
+		for rk in new_quota:
+			new_quota[rk] = lerpf(float(_last_gather_quota.get(rk, new_quota[rk])),
+					float(new_quota[rk]), 0.5)
+	# 每种未满资源至少保留 1 个采集者，避免“最缺的资源没人采”。
+	for rk in new_quota:
+		if int(_ctx.resource_ratio(rk) * 100.0) < 90 and float(new_quota[rk]) < 1.0:
+			new_quota[rk] = 1.0
+	var quota_sum: float = 0.0
+	for rk in new_quota:
+		quota_sum += float(new_quota[rk])
+	if quota_sum > 0.0:
+		for rk in new_quota:
+			new_quota[rk] = float(new_quota[rk]) / quota_sum * gather_workforce
+	if new_quota.is_empty():
+		return
+	var scarcity2 = new_quota # 兼容旧调试字段名
+	_rebalance_count += 1
+	_last_rebalance_at = float(_ctx.game_time())
+	_last_gather_quota = scarcity2.duplicate()
+	var moved: int = 0
 	var current: Dictionary = {"gold": 0, "wood": 0, "stone": 0, "food": 0}
 	var idle: Array = []
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
+			continue
+		if _ctx.worker_is_fleeing(w) or _is_garrisoned(w) or String(w.current_order) == "build" \
+				or _builder_reservations.has(w.get_instance_id()):
 			continue
 		var tgt = w.current_target
 		if is_instance_valid(tgt) and tgt is WorldResource:
 			var t: String = String(tgt.resource_type)
 			if t in current:
 				current[t] = int(current[t]) + 1
-				if int(current[t]) > int(scarcity.get(t, 2)):
+				if int(current[t]) > int(ceil(float(new_quota.get(t, 2.0)))):
 					idle.append(w)
 			else:
 				idle.append(w)
@@ -578,7 +666,7 @@ func _periodic_rebalance(workers: Array) -> void:
 		for rk in ["gold", "wood", "stone", "food"]:
 			if int(w.cargo.get(rk, 0)) > 0:
 				current[rk] = int(current.get(rk, 0)) + 1
-				if int(current[rk]) > int(scarcity.get(rk, 2)):
+				if int(current[rk]) > int(ceil(float(new_quota.get(rk, 2.0)))):
 					idle.append(w)
 				break
 	for w in idle:
@@ -586,8 +674,8 @@ func _periodic_rebalance(workers: Array) -> void:
 			continue
 		var best_rk: String = ""
 		var best_gap: float = -1.0
-		for rk in scarcity:
-			var gap: float = float(scarcity[rk]) - float(current.get(rk, 0))
+		for rk in new_quota:
+			var gap: float = float(new_quota[rk]) - float(current.get(rk, 0))
 			if gap > best_gap:
 				best_gap = gap
 				best_rk = String(rk)
@@ -597,6 +685,11 @@ func _periodic_rebalance(workers: Array) -> void:
 		if target != null:
 			w.gather_at(target)
 			current[best_rk] = int(current.get(best_rk, 0)) + 1
+			moved += 1
+			if moved >= REBALANCE_MOVES_PER_TICK:
+				break
+	_last_rebalance_moved = moved
+	_last_gather_current = current.duplicate()
 
 func _role_counts() -> Dictionary:
 	var counts: Dictionary = {}
@@ -650,6 +743,19 @@ func worker_claims() -> Dictionary:
 		out[int(uid)] = role
 	return out
 
+func _gather_target_counts() -> Dictionary:
+	var counts: Dictionary = {"gold": 0, "wood": 0, "stone": 0, "food": 0}
+	for uid in _workers:
+		var w = _workers[uid].get("unit")
+		if w == null or not is_instance_valid(w) or w.health <= 0:
+			continue
+		var tgt = w.current_target
+		if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
+			var rk: String = String(tgt.resource_type)
+			if rk in counts:
+				counts[rk] = int(counts[rk]) + 1
+	return counts
+
 func debug_snapshot() -> Dictionary:
 	return {
 		"live": _workers.size(),
@@ -659,6 +765,12 @@ func debug_snapshot() -> Dictionary:
 		"roles": _role_counts(),
 		"builders": _builder_reservations.size(),
 		"train_block": _last_train_block,
+		"gather_targets": _gather_target_counts(),
+		"rebalance_count": _rebalance_count,
+		"rebalance_at": _last_rebalance_at,
+		"rebalance_moved": _last_rebalance_moved,
+		"gather_quota": _last_gather_quota,
+		"gather_current": _last_gather_current,
 	}
 # A4：只读上下文（未绑定时回落控制器）。
 var _ctx = null
@@ -680,3 +792,4 @@ func _now() -> float:
 
 func set_ports(p) -> void:
 	_ports = p
+

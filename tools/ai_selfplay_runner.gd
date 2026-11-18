@@ -246,7 +246,11 @@ func _sample(gt: float, ais: Array) -> Dictionary:
 func _peer_row(ai) -> Dictionary:
 	var peer: int = int(ai.my_peer_id)
 	var key: int = peer if peer != -1 else int(ai.my_team)
-	var row: Dictionary = {"peer": peer, "team": int(ai.my_team), "phase": int(ai.phase)}
+	var row: Dictionary = {"peer": peer, "team": int(ai.my_team), "phase": int(ai.phase),
+		"wg": 0, "wwo": 0, "ws": 0, "wf": 0, "hunters": 0,
+		"idle_workers": 0, "role_gather": 0, "role_builder": 0, "role_hunt": 0, "role_hauler": 0,
+		"reb_count": 0, "reb_moved": 0, "qg": 0, "qwo": 0, "qs": 0, "qf": 0,
+		"cg": 0, "cwo": 0, "cs": 0, "cf": 0}
 	row["land"] = int(ai.count_land_army()) if ai.has_method("count_land_army") else -1
 	row["field"] = int(ai.count_field_military(key)) if ai.has_method("count_field_military") else -1
 	row["workers"] = -1
@@ -260,6 +264,37 @@ func _peer_row(ai) -> Dictionary:
 		row["queued_workers"] = int(snap.get("queued", -1))
 		row["builders"] = int(snap.get("builders", -1))
 		row["train_block"] = String(snap.get("train_block", ""))
+		var roles: Dictionary = snap.get("roles", {})
+		row["role_gather"] = int(roles.get(1, 0))
+		row["role_builder"] = int(roles.get(3, 0))
+		row["role_hunt"] = int(roles.get(7, 0))
+		row["role_hauler"] = int(roles.get(2, 0))
+		row["idle_workers"] = int(roles.get(0, 0))
+		row["reb_count"] = int(snap.get("rebalance_count", 0))
+		row["reb_moved"] = int(snap.get("rebalance_moved", 0))
+		var q: Dictionary = snap.get("gather_quota", {})
+		var cur: Dictionary = snap.get("gather_current", {})
+		row["qg"] = int(q.get("gold", 0)); row["qwo"] = int(q.get("wood", 0))
+		row["qs"] = int(q.get("stone", 0)); row["qf"] = int(q.get("food", 0))
+		row["cg"] = int(cur.get("gold", 0)); row["cwo"] = int(cur.get("wood", 0))
+		row["cs"] = int(cur.get("stone", 0)); row["cf"] = int(cur.get("food", 0))
+	if _battle != null and _battle.get("entities") != null:
+		for e in _battle.entities.get_children():
+			if not (e is Army) or e.health <= 0 or int(e.entity_id) != 10:
+				continue
+			if not ai.entity_belongs_to_me(e):
+				continue
+			var tgt = e.current_target
+			if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
+				var rt: String = String(tgt.resource_type)
+				if rt == "gold": row["wg"] = int(row["wg"]) + 1
+				elif rt == "wood": row["wwo"] = int(row["wwo"]) + 1
+				elif rt == "stone": row["ws"] = int(row["ws"]) + 1
+				elif rt == "food": row["wf"] = int(row["wf"]) + 1
+			if tgt != null and is_instance_valid(tgt) and tgt is Army:
+				var tat = tgt.get("_animal_type")
+				if tat != null and String(tat) != "":
+					row["hunters"] = int(row["hunters"]) + 1
 	row["src_usec"] = -1.0
 	row["src_mismatch"] = -1
 	row["threat"] = -1
@@ -337,19 +372,29 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 		f.close()
 	var p: FileAccess = FileAccess.open(peers_path, FileAccess.WRITE)
 	if p != null:
-		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army")
+		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf")
 		for r in rows:
 			for pr in r["peers"]:
-				p.store_line("%d,%.0f,%d,%d,%d,%d,%d,%d,%d,%d,%s,%d,%d,%d,%.3f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d" % [
-					seed_id, float(r["t"]), int(pr["peer"]), int(pr["team"]), int(pr["phase"]),
+				var vals: Array = [
+					seed_id, int(r["t"]), int(pr["peer"]), int(pr["team"]), int(pr["phase"]),
 					int(pr["land"]), int(pr["field"]), int(pr["workers"]), int(pr["queued_workers"]),
 					int(pr["builders"]), String(pr["train_block"]),
 					int(pr["threat"]), int(pr["posture"]), int(pr["ring"]),
-					float(pr["src_usec"]), int(pr["src_mismatch"]),
+					"%.3f" % float(pr["src_usec"]), int(pr["src_mismatch"]),
 					int(pr["gold"]), int(pr["wood"]), int(pr["stone"]), int(pr["food"]),
 					int(pr["buildings"]), int(pr["buildings_under"]), int(pr["queued_units"]),
 					int(pr["houses"]), int(pr["barracks"]), int(pr["walls"]), int(pr["towers"]),
-					int(pr["queued_army"])])
+					int(pr["queued_army"]), int(pr["wg"]), int(pr["wwo"]), int(pr["ws"]),
+					int(pr["wf"]), int(pr["idle_workers"]), int(pr["hunters"]),
+					int(pr["role_gather"]), int(pr["role_builder"]), int(pr["role_hunt"]),
+					int(pr["role_hauler"]), int(pr["reb_count"]), int(pr["reb_moved"]),
+					int(pr["qg"]), int(pr["qwo"]), int(pr["qs"]), int(pr["qf"]),
+					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]),
+				]
+				var parts := PackedStringArray()
+				for v in vals:
+					parts.append(str(v))
+				p.store_line(",".join(parts))
 		p.close()
 	return samples_path
 
@@ -404,3 +449,5 @@ func _write_summary() -> void:
 	}
 	f.store_string(JSON.stringify(data, "  "))
 	f.close()
+
+
