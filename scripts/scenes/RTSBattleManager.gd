@@ -142,6 +142,7 @@ const CLICK_DELAY: float = 0.1
 var game_over_panel: Control = null
 var game_over_label: Label = null
 var game_over: bool = false
+var winner_team: int = -1
 # 录像采集器：对局中按固定频率记录实体快照，结束时自动写入 user://replays
 var replay_recorder = null
 var command_recorder = null
@@ -1458,6 +1459,7 @@ func _on_2v2_castle_died(team: int, owner: int = -1):
 	_team_castle_count[team] = _team_castle_count.get(team, 2) - 1
 	if _team_castle_count[team] > 0: return   # 还有存活城堡，继续
 	game_over = true
+	winner_team = get_enemy_team() if team == get_host_team() else get_host_team()
 	AudioManager.play_music("defeat" if team == get_host_team() else "victory")
 	if team == get_host_team():
 		# 攻守双方都带上：攻击方在前、被攻击方在后
@@ -1475,6 +1477,7 @@ func _on_castle_died(team: int):
 	if battle_stats:
 		battle_stats.sample_now()
 	game_over = true
+	winner_team = get_enemy_team() if team == get_host_team() else get_host_team()
 	AudioManager.play_music("defeat" if team == get_host_team() else "victory")
 
 	if team == get_host_team():
@@ -2542,6 +2545,11 @@ func deduct_resources_for(owner_id: int, cost: Dictionary) -> bool:
 		if res.get(k, 0) < cost[k]: return false
 	for k in cost: 
 		res[k] -= cost[k]
+	if battle_stats:
+		var spent := 0.0
+		for v in cost.values():
+			spent += float(v)
+		battle_stats.record_spent(owner_id, get_team_of_owner(owner_id), spent)
 
 	return true
 
@@ -2586,6 +2594,11 @@ func deduct_player_resources(owner_id: int, cost: Dictionary) -> bool:
 			return false
 	for k in cost:
 		res[k] -= cost[k]
+	if battle_stats:
+		var spent := 0.0
+		for v in cost.values():
+			spent += float(v)
+		battle_stats.record_spent(owner_id, get_team_of_owner(owner_id), spent)
 
 	return true
 

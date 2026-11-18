@@ -1,6 +1,8 @@
 class_name BattleStats
 extends RefCounted
 
+const BattleEvaluation = preload("res://scripts/core/BattleEvaluation.gd")
+
 # 战斗统计：累计指标在事件发生时累加，实时指标每 5 秒采样一次。
 # 结算面板按“国家”或“阵营”聚合，并提供全部 8 条曲线。
 # 性能曲线（帧率 / 总单位数）使用同一批采样点，随联机结算 payload 一起下发。
@@ -53,10 +55,13 @@ func tick(delta: float) -> void:
 		sample_now()
 
 func finalize() -> void:
+	var was_finalized := _finalized
 	_finalized = true
 	if battle:
 		duration = float(battle.game_time)
 		_capture_astar_stats()
+		if not was_finalized:
+			save_evaluation()
 
 func _capture_astar_stats() -> void:
 	if battle and battle.has_method("get_astar_stats"):
@@ -128,8 +133,20 @@ func _record(owner: int, team: int, field: String, amount: float) -> void:
 		return
 	var key := _ensure_meta(owner, team)
 	if not _totals.has(key):
-		_totals[key] = { "gathered": 0.0, "produced": 0.0, "kills": 0.0, "damage": 0.0 }
+		_totals[key] = { "gathered": 0.0, "produced": 0.0, "kills": 0.0, "damage": 0.0,
+			"spent": 0.0, "damage_taken": 0.0, "deaths": 0.0, "lost_value": 0.0 }
 	_totals[key][field] = float(_totals[key].get(field, 0.0)) + amount
+
+func record_spent(owner: int, team: int, amount: float) -> void:
+	_record(owner, team, "spent", amount)
+
+func record_damage_taken(owner: int, team: int, amount: float) -> void:
+	_record(owner, team, "damage_taken", amount)
+
+# value 用单位/建筑造价的资源总量，方便评估战损。
+func record_death(owner: int, team: int, value: float = 0.0) -> void:
+	_record(owner, team, "deaths", 1.0)
+	_record(owner, team, "lost_value", value)
 
 func record_gathered(owner: int, team: int, amount: float) -> void:
 	_record(owner, team, "gathered", amount)
@@ -337,6 +354,10 @@ func sample_now() -> void:
 			"produced": float(totals.get("produced", 0.0)),
 			"kills": float(totals.get("kills", 0.0)),
 			"damage": float(totals.get("damage", 0.0)),
+			"spent": float(totals.get("spent", 0.0)),
+			"damage_taken": float(totals.get("damage_taken", 0.0)),
+			"deaths": float(totals.get("deaths", 0.0)),
+			"lost_value": float(totals.get("lost_value", 0.0)),
 			"buildings": int(owner_data[key].get("buildings", 0)),
 			"resources": int(owner_data[key].get("resources", 0)),
 			"army": int(owner_data[key].get("army", 0)),
@@ -469,7 +490,25 @@ func format_value(metric_id: String, value: float) -> String:
 # 联机结算：只传采样结果，客户端不需要拥有战斗实体也能绘制曲线
 func export_payload() -> Dictionary:
 	_capture_astar_stats()
-	return { "duration": duration, "samples": samples, "astar_stats": astar_stats }
+	var evaluation := get_evaluation()
+	return {
+		"duration": duration,
+		"samples": samples,
+		"astar_stats": astar_stats,
+		"evaluation": evaluation,
+	}
+
+func get_evaluation() -> Dictionary:
+	return BattleEvaluation.evaluate(self, battle)
+
+# 把评分导出到 user://，便于版本对比和外部脚本分析。
+func save_evaluation(path: String = "user://battle_evaluation.json") -> bool:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(JSON.stringify(get_evaluation(), "  "))
+	file.close()
+	return true
 
 func load_payload(payload: Dictionary) -> void:
 	duration = float(payload.get("duration", 0.0))

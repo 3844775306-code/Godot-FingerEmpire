@@ -271,6 +271,11 @@ func deduct_resources_for(owner_id: int, cost: Dictionary) -> bool:
 		if res.get(k, 0) < cost[k]: return false
 	for k in cost:
 		res[k] -= cost[k]
+	if battle_stats:
+		var spent := 0.0
+		for v in cost.values():
+			spent += float(v)
+		battle_stats.record_spent(owner_id, int(player_info.get(owner_id, {}).get("team", -1)), spent)
 	return true
 
 func add_resource_for(owner_id: int, type: String, amount: int):
@@ -337,6 +342,11 @@ func deduct_player_resources(peer_id: int, cost: Dictionary) -> bool:
 	# All sufficient, deduct
 	for type in cost:
 		res[type] -= cost[type]
+	if battle_stats:
+		var spent := 0.0
+		for v in cost.values():
+			spent += float(v)
+		battle_stats.record_spent(peer_id, int(player_info.get(peer_id, {}).get("team", -1)), spent)
 	return true
 
 # 增加指定玩家人口
@@ -1585,6 +1595,7 @@ func _on_castle_died(team: int):
 	if game_over: return
 	game_over = true
 	var winner = RTSConfig.Team.BLUE if team == RTSConfig.Team.RED else RTSConfig.Team.RED
+	winner_team = winner
 	print("[GameOver-1v1] Castle died: team=%d, winner=%d, notifying..." % [team, winner])
 	_show_host_game_over(winner)
 	var stats_payload: Dictionary = battle_stats.export_payload() if battle_stats else {}
@@ -1698,6 +1709,7 @@ func _on_castle_died_team(peer_id: int):
 	game_over = true
 	print("[GameOver-组队] GAME OVER! Winner team=%d, notifying players..." % [RTSConfig.Team.BLUE if team == RTSConfig.Team.RED else RTSConfig.Team.RED])
 	var winner = RTSConfig.Team.BLUE if team == RTSConfig.Team.RED else RTSConfig.Team.RED
+	winner_team = winner
 	_show_host_game_over(winner)
 	var stats_payload: Dictionary = battle_stats.export_payload() if battle_stats else {}
 	for pid in player_info.keys():

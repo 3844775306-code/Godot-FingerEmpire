@@ -374,6 +374,7 @@ func take_damage(amount: float, source = null):
 		var _stats_bm = _get_bm()
 		if _stats_bm and _stats_bm.battle_stats:
 			_stats_bm.battle_stats.record_damage(source.owner_peer_id, source.team, actual_damage)
+			_stats_bm.battle_stats.record_damage_taken(owner_peer_id, team, actual_damage)
 	if source and source.attack_range <= 2.0 and actual_damage > 0 and not (self is WorldResource): _play_sfx_if_visible("sword_hit")
 	# 战事警报：己方单位被攻击时通知小地图和屏幕提示
 	var bm = get_tree().get_first_node_in_group("battle_manager")
@@ -496,6 +497,15 @@ func die():
 				var _stats_bm_kill = _get_bm()
 				if _stats_bm_kill and _stats_bm_kill.battle_stats:
 					_stats_bm_kill.battle_stats.record_kill(_last_damager.owner_peer_id, _last_damager.team, 1)
+	# 己方战损：记录阵亡数与按造价的资源损失，供 AI/玩家统一评价。
+	if (self is Army or self is Building) and team != RTSConfig.Team.NEUTRAL:
+		var _stats_bm_loss = _get_bm()
+		if _stats_bm_loss and _stats_bm_loss.battle_stats:
+			var lost_value := 0.0
+			var cfg := EntityDatabase.get_config(entity_id)
+			for v in cfg.get("cost", {}).values():
+				lost_value += float(v)
+			_stats_bm_loss.battle_stats.record_death(owner_peer_id, team, lost_value)
 	_is_dead = true
 	# 死亡状态立即定案：即使后续走“毁坏模型/死亡动画”延迟删除，
 	# 从此刻起也按不存活处理（health<=0 是全项目的死亡判据，
