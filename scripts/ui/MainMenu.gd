@@ -10,6 +10,7 @@ const TechOverviewPanel = preload("res://scripts/ui/TechOverviewPanel.gd")
 const UpdateConfig = preload("res://scripts/core/UpdateConfig.gd")
 const UpdateChecker = preload("res://scripts/core/UpdateChecker.gd")
 const HERO_BG = preload("res://map_previews/loading_battle.png")
+const ConquestMapBackground = preload("res://scripts/ui/ConquestMapBackground.gd")
 
 var nation_select: OptionButton
 var _nation_detail: Label = null
@@ -29,6 +30,7 @@ var _intro_items: Array[Control] = []
 var _menu_glow_a: ColorRect = null
 var _menu_glow_b: ColorRect = null
 var _menu_hero: TextureRect = null
+var _menu_map_bg = null
 
 # 主菜单场景没有战斗内的 TouchGestureRouter：触摸拖动直接驱动 ScrollContainer 滚动
 # （手机点击仍由引擎模拟鼠标完成，这里只管滑动）。
@@ -71,7 +73,7 @@ func _ready():
 	position = Vector2.ZERO
 	var old_box = get_node_or_null("VBoxContainer")
 	if old_box: old_box.visible = false
-	_build_desktop_layout()
+	_build_conquest_layout()
 	_setup_update_check()
 	_play_menu_intro()
 
@@ -126,7 +128,7 @@ func _spawn_menu_particles() -> void:
 	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(layer)
-	move_child(layer, mini(3, get_child_count() - 1))
+	move_child(layer, mini(1, get_child_count() - 1))
 	for i in range(18):
 		var dust := ColorRect.new()
 		var s := randf_range(3.0, 8.0)
@@ -144,6 +146,263 @@ func _spawn_menu_particles() -> void:
 			).set_delay(randf_range(0.0, 6.0))
 		drift.parallel().tween_property(dust, "position:x", dust.position.x + randf_range(-60.0, 60.0),
 			randf_range(9.0, 18.0)).set_delay(randf_range(0.0, 6.0))
+
+# ==================== 桌面版：征服地图布局 ====================
+# 主视觉不是战场截图，而是一张纯 UI 绘制的帝国疆域图：模式入口是发光城池节点。
+func _build_conquest_layout() -> void:
+	var bg = ColorRect.new()
+	bg.color = Color(0.010, 0.018, 0.045)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+
+	var frame = MarginContainer.new()
+	frame.name = "DesktopFrame"
+	frame.size = size
+	frame.add_theme_constant_override("margin_left", 26)
+	frame.add_theme_constant_override("margin_right", 26)
+	frame.add_theme_constant_override("margin_top", 16)
+	frame.add_theme_constant_override("margin_bottom", 16)
+	add_child(frame)
+
+	var layout = VBoxContainer.new()
+	layout.name = "DesktopLayout"
+	layout.add_theme_constant_override("separation", 10)
+	frame.add_child(layout)
+
+	# ---------- 顶部战报标题栏 ----------
+	var header = HBoxContainer.new()
+	header.name = "Header"
+	header.custom_minimum_size = Vector2(0, 112)
+	header.add_theme_constant_override("separation", 16)
+	layout.add_child(header)
+
+	var title_box = VBoxContainer.new()
+	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_box.add_theme_constant_override("separation", 1)
+	header.add_child(title_box)
+
+	var ribbon = Label.new()
+	ribbon.text = "⚜  帝 国 征 服 图  ·  CONQUEST MAP  ⚜"
+	UITheme.apply_label(ribbon, 17, Color(UITheme.GOLD, 0.82))
+	title_box.add_child(ribbon)
+
+	var title = Label.new()
+	title.text = "指尖帝国"
+	_title_label = title
+	title.add_theme_font_size_override("font_size", 62)
+	title.add_theme_color_override("font_color", UITheme.GOLD.lightened(0.18))
+	title.add_theme_color_override("font_outline_color", Color(0.18, 0.09, 0.02, 0.95))
+	title.add_theme_constant_override("outline_size", 5)
+	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	title.add_theme_constant_override("shadow_offset_x", 3)
+	title.add_theme_constant_override("shadow_offset_y", 4)
+	title.add_theme_constant_override("shadow_size", 14)
+	title_box.add_child(title)
+
+	var subtitle = Label.new()
+	subtitle.text = "选择一座城池，开始你的帝国征途"
+	UITheme.apply_label(subtitle, 20, Color(UITheme.PARCHMENT, 0.78))
+	title_box.add_child(subtitle)
+
+	var header_right = VBoxContainer.new()
+	header_right.name = "HeaderRight"
+	header_right.custom_minimum_size = Vector2(430, 0)
+	header_right.alignment = BoxContainer.ALIGNMENT_CENTER
+	header_right.add_theme_constant_override("separation", 3)
+	header.add_child(header_right)
+
+	var season = Label.new()
+	season.text = "第一赛季 · 王座崛起"
+	season.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	UITheme.apply_label(season, 18, Color(UITheme.GOLD, 0.85))
+	header_right.add_child(season)
+
+	var version_top = Label.new()
+	version_top.name = "VersionLabel"
+	version_top.text = "%s  ·  Godot 4.7" % AppVersion.display()
+	version_top.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	UITheme.apply_label(version_top, 16, Color(UITheme.STONE).lightened(0.25))
+	header_right.add_child(version_top)
+
+	# ---------- 地图主体 ----------
+	var body = Control.new()
+	body.name = "Body"
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.clip_contents = false
+	layout.add_child(body)
+
+	_menu_map_bg = ConquestMapBackground.new()
+	_menu_map_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	body.add_child(_menu_map_bg)
+
+	var nodes := [
+		{"icon": "⚔️", "title": "单人征战", "sub": "配置文明、难度与地图", "kind": "primary",
+			"center": Vector2(0.17, 0.31), "size": Vector2(350, 218), "call": Callable(self, "_on_play_pressed")},
+		{"icon": "🌐", "title": "联机对战", "sub": "ENet / WebSocket / Steam", "kind": "primary",
+			"center": Vector2(0.41, 0.20), "size": Vector2(350, 218), "call": Callable(self, "_on_multiplayer_pressed")},
+		{"icon": "🏰", "title": "战役闯关", "sub": "固定关卡 · 星级挑战", "kind": "book",
+			"center": Vector2(0.63, 0.36), "size": Vector2(350, 218), "call": Callable(self, "_on_campaign_pressed")},
+		{"icon": "📖", "title": "单位图鉴", "sub": "十国兵种与科技档案", "kind": "book",
+			"center": Vector2(0.31, 0.62), "size": Vector2(350, 210), "call": Callable(self, "_on_units_pressed")},
+	]
+	var centers: Array[Vector2] = []
+	for data in nodes:
+		var icon := String(data["icon"])
+		var title_text := String(data["title"])
+		var sub_text := String(data["sub"])
+		var kind := String(data["kind"])
+		var center: Vector2 = data["center"]
+		var node_size: Vector2 = data["size"]
+		var cb: Callable = data["call"]
+		var card = _make_tile_button(icon, title_text, sub_text, kind, node_size)
+		card.pressed.connect(cb)
+		_place_map_node(body, card, center, node_size)
+		_intro_items.append(card)
+		centers.append(center)
+		if title_text == "单人征战":
+			UITheme.pulse(card, 1.015, 1.2)
+		else:
+			UITheme.hover_scale(card)
+		if title_text == "战役闯关":
+			card.tooltip_text = "闯关模式：固定地图与任务目标，完成后获得星级评价"
+	if _menu_map_bg:
+		_menu_map_bg.node_points = centers
+
+	# 地图上的区域注记
+	_add_map_caption(body, "❄  北 境", Vector2(0.32, 0.10), Color(0.55, 0.72, 0.95, 0.55))
+	_add_map_caption(body, "☀  王 都", Vector2(0.54, 0.52), Color(UITheme.GOLD, 0.50))
+	_add_map_caption(body, "⚑  边 境", Vector2(0.12, 0.74), Color(UITheme.GOLD, 0.42))
+
+	# ---------- 右侧宫廷工具列 ----------
+	var utility = PanelContainer.new()
+	utility.name = "UtilityPanel"
+	utility.anchor_left = 0.735
+	utility.anchor_right = 0.975
+	utility.anchor_top = 0.055
+	utility.anchor_bottom = 0.76
+	utility.add_theme_stylebox_override("panel", _map_panel_style())
+	body.add_child(utility)
+	var um = MarginContainer.new()
+	um.add_theme_constant_override("margin_left", 14)
+	um.add_theme_constant_override("margin_right", 14)
+	um.add_theme_constant_override("margin_top", 10)
+	um.add_theme_constant_override("margin_bottom", 10)
+	utility.add_child(um)
+	var uv = VBoxContainer.new()
+	uv.add_theme_constant_override("separation", 7)
+	um.add_child(uv)
+	uv.add_child(UITheme.make_section_title("🏛 宫廷工具", UITheme.GOLD, 22))
+
+	var utility_data = [
+		["📘", "操作指南", "鼠标键盘与进阶技巧", "book", Callable(self, "_on_guide_pressed")],
+		["🎓", "新兵训练营", "26 关渐进教学", "muted", Callable(self, "_on_tutorial_pressed")],
+		["📜", "科技总览", "四时代科技树", "book", Callable(self, "_on_tech_overview_pressed")],
+		["🗺️", "地图编辑器", "绘制并分享自定义地图", "book", Callable(self, "_on_map_editor_pressed")],
+		["🎬", "录像回放", "回看单机/联机录像", "book", Callable(self, "_on_replays_pressed")],
+		["📜", "更新日志", "版本改动一览", "muted", Callable(self, "_on_changelog_pressed")],
+	]
+	for data in utility_data:
+		var row_kind := String(data[3])
+		var row_cb: Callable = data[4]
+		var row = _make_menu_button("%s  %s" % [data[0], data[1]], Vector2.ZERO, row_kind)
+		row.custom_minimum_size = Vector2(0, 62)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_font_size_override("font_size", 21)
+		row.tooltip_text = String(data[2])
+		row.pressed.connect(row_cb)
+		uv.add_child(row)
+		_intro_items.append(row)
+		UITheme.hover_scale(row, 1.02, 0.1)
+		if data[1] == "更新日志":
+			_changelog_btn = row
+			_attach_new_badge(row, UITheme.FONT_SM)
+
+	# ---------- 底部指挥坞 ----------
+	var dock = HBoxContainer.new()
+	dock.name = "CommandDock"
+	dock.anchor_left = 0.28
+	dock.anchor_right = 0.72
+	dock.anchor_top = 1.0
+	dock.anchor_bottom = 1.0
+	dock.offset_top = -82
+	dock.offset_bottom = -18
+	dock.add_theme_constant_override("separation", 12)
+	body.add_child(dock)
+	var settings_btn = _make_menu_button("⚙  设  置", Vector2.ZERO, "muted")
+	settings_btn.custom_minimum_size = Vector2(0, 64)
+	settings_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	settings_btn.add_theme_font_size_override("font_size", 22)
+	settings_btn.pressed.connect(_on_settings_pressed)
+	settings_btn.tooltip_text = "音量、画质、相机与游戏设置"
+	dock.add_child(settings_btn)
+	var quit_btn = _make_menu_button("🚪  退出游戏", Vector2.ZERO, "danger")
+	quit_btn.custom_minimum_size = Vector2(0, 64)
+	quit_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	quit_btn.add_theme_font_size_override("font_size", 22)
+	quit_btn.pressed.connect(_on_quit_pressed)
+	dock.add_child(quit_btn)
+	UITheme.hover_scale(settings_btn)
+	UITheme.hover_scale(quit_btn)
+
+	# 底部操作提示：压在地图下缘，不抢主视觉。
+	var tips = Label.new()
+	tips.text = "🖱️ 左键选择/框选 · 右键建造 · Ctrl+中键旋转 · 滚轮缩放    |    ⌨️ A+左键攻击 · M+左键移动 · Ctrl+1~9 编队"
+	tips.anchor_left = 0.02
+	tips.anchor_right = 0.74
+	tips.anchor_top = 1.0
+	tips.anchor_bottom = 1.0
+	tips.offset_top = -24
+	tips.offset_bottom = -2
+	UITheme.apply_label(tips, 14, Color(UITheme.PARCHMENT, 0.48))
+	body.add_child(tips)
+
+	# 顶部金线与细金边画框
+	var top_line = ColorRect.new()
+	top_line.color = Color(UITheme.GOLD, 0.85)
+	top_line.position = Vector2(0, 0)
+	top_line.size = Vector2(size.x, 4)
+	add_child(top_line)
+
+func _place_map_node(parent: Control, btn: Button, center: Vector2, node_size: Vector2) -> void:
+	btn.anchor_left = center.x
+	btn.anchor_right = center.x
+	btn.anchor_top = center.y
+	btn.anchor_bottom = center.y
+	btn.offset_left = -node_size.x * 0.5
+	btn.offset_right = node_size.x * 0.5
+	btn.offset_top = -node_size.y * 0.5
+	btn.offset_bottom = node_size.y * 0.5
+	btn.custom_minimum_size = node_size
+	parent.add_child(btn)
+
+func _add_map_caption(parent: Control, text: String, center: Vector2, color: Color) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.anchor_left = center.x
+	lbl.anchor_right = center.x
+	lbl.anchor_top = center.y
+	lbl.anchor_bottom = center.y
+	lbl.offset_left = -140
+	lbl.offset_right = 140
+	lbl.offset_top = -18
+	lbl.offset_bottom = 18
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_label(lbl, 22, color)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(lbl)
+
+func _map_panel_style() -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(0.02, 0.035, 0.08, 0.72)
+	s.border_color = Color(UITheme.GOLD, 0.28)
+	s.set_border_width_all(2)
+	s.set_corner_radius_all(14)
+	s.shadow_color = Color(0, 0, 0, 0.45)
+	s.shadow_size = 10
+	s.shadow_offset = Vector2(0, 5)
+	return s
 
 # ==================== 桌面版：整屏卡片式布局 ====================
 func _build_desktop_layout() -> void:
@@ -1090,17 +1349,12 @@ func _on_quit_pressed():
 # 结构：标题 + 可滚动竖排配置区（国家/AI 难度/模式/地图/快速模式/按钮）。
 
 func _build_mobile_layout() -> void:
-	var mobile_hero := TextureRect.new()
-	mobile_hero.texture = HERO_BG
-	mobile_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	mobile_hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	mobile_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	mobile_hero.modulate = Color(0.55, 0.66, 0.88, 1.0)
-	mobile_hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(mobile_hero)
+	var mobile_map = ConquestMapBackground.new()
+	mobile_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(mobile_map)
 
 	var bg := ColorRect.new()
-	bg.color = Color(0.035, 0.055, 0.13, 0.72)
+	bg.color = Color(0.035, 0.055, 0.13, 0.58)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
