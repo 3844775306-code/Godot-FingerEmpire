@@ -77,12 +77,6 @@ func _ready():
 
 # Clash Royale 风格的开场：标题从略小弹入，卡片依次浮现，背景双色光晕缓慢呼吸。
 func _play_menu_intro() -> void:
-	if _menu_hero:
-		_menu_hero.pivot_offset = _menu_hero.size * 0.5
-		_menu_hero.scale = Vector2(1.06, 1.06)
-		var hero_tween := create_tween()
-		hero_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-		hero_tween.tween_property(_menu_hero, "scale", Vector2.ONE, 9.0)
 	if _menu_glow_a:
 		var glow := create_tween().set_loops()
 		glow.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
@@ -98,6 +92,12 @@ func _play_menu_intro() -> void:
 	await get_tree().process_frame
 	if not is_inside_tree() or _title_label == null:
 		return
+	if _menu_hero:
+		_menu_hero.pivot_offset = _menu_hero.size * 0.5
+		_menu_hero.scale = Vector2(1.06, 1.06)
+		var hero_tween := create_tween()
+		hero_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		hero_tween.tween_property(_menu_hero, "scale", Vector2.ONE, 9.0)
 	_title_label.pivot_offset = _title_label.size * 0.5
 	_title_label.scale = Vector2(0.72, 0.72)
 	_title_label.modulate.a = 0.0
