@@ -11,6 +11,8 @@ const UpdateConfig = preload("res://scripts/core/UpdateConfig.gd")
 const UpdateChecker = preload("res://scripts/core/UpdateChecker.gd")
 const HERO_BG = preload("res://map_previews/loading_battle.png")
 const ConquestMapBackground = preload("res://scripts/ui/ConquestMapBackground.gd")
+const ThroneHallBackground = preload("res://scripts/ui/ThroneHallBackground.gd")
+const ThroneSeal = preload("res://scripts/ui/ThroneSeal.gd")
 
 var nation_select: OptionButton
 var _nation_detail: Label = null
@@ -73,7 +75,7 @@ func _ready():
 	position = Vector2.ZERO
 	var old_box = get_node_or_null("VBoxContainer")
 	if old_box: old_box.visible = false
-	_build_conquest_layout()
+	_build_throne_layout()
 	_setup_update_check()
 	_play_menu_intro()
 
@@ -147,7 +149,223 @@ func _spawn_menu_particles() -> void:
 		drift.parallel().tween_property(dust, "position:x", dust.position.x + randf_range(-60.0, 60.0),
 			randf_range(9.0, 18.0)).set_delay(randf_range(0.0, 6.0))
 
-# ==================== 桌面版：征服地图布局 ====================
+# ==================== 桌面版：王座大厅布局 ====================
+# 中央圣徽是全屏焦点，左侧三大模式、右侧四张辅助卡、底部宫廷工具带。
+func _build_throne_layout() -> void:
+	var bg = ThroneHallBackground.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+
+	var frame = MarginContainer.new()
+	frame.name = "DesktopFrame"
+	frame.size = size
+	frame.add_theme_constant_override("margin_left", 30)
+	frame.add_theme_constant_override("margin_right", 30)
+	frame.add_theme_constant_override("margin_top", 18)
+	frame.add_theme_constant_override("margin_bottom", 18)
+	add_child(frame)
+
+	var layout = VBoxContainer.new()
+	layout.name = "DesktopLayout"
+	layout.add_theme_constant_override("separation", 12)
+	frame.add_child(layout)
+
+	# ---------- 标题栏 ----------
+	var header = HBoxContainer.new()
+	header.name = "Header"
+	header.custom_minimum_size = Vector2(0, 148)
+	header.add_theme_constant_override("separation", 18)
+	layout.add_child(header)
+
+	var header_left = Control.new()
+	header_left.custom_minimum_size = Vector2(360, 0)
+	header_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(header_left)
+
+	var title_box = VBoxContainer.new()
+	title_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_box.add_theme_constant_override("separation", 1)
+	header.add_child(title_box)
+
+	var ribbon = Label.new()
+	ribbon.text = "⚜  王 座 大 厅  ·  THRONE HALL  ⚜"
+	ribbon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_label(ribbon, 17, Color(UITheme.GOLD, 0.84))
+	title_box.add_child(ribbon)
+
+	var title = Label.new()
+	title.text = "👑 指尖帝国"
+	_title_label = title
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 76)
+	title.add_theme_color_override("font_color", UITheme.GOLD.lightened(0.2))
+	title.add_theme_color_override("font_outline_color", Color(0.18, 0.09, 0.02, 0.95))
+	title.add_theme_constant_override("outline_size", 6)
+	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.92))
+	title.add_theme_constant_override("shadow_offset_x", 4)
+	title.add_theme_constant_override("shadow_offset_y", 4)
+	title.add_theme_constant_override("shadow_size", 16)
+	title_box.add_child(title)
+
+	var subtitle = Label.new()
+	subtitle.text = "FINGER EMPIRE  ·  即时战略  ·  帝国纷争"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_label(subtitle, 21, Color(UITheme.PARCHMENT, 0.82))
+	title_box.add_child(subtitle)
+
+	var header_right = VBoxContainer.new()
+	header_right.name = "HeaderRight"
+	header_right.custom_minimum_size = Vector2(400, 0)
+	header_right.alignment = BoxContainer.ALIGNMENT_CENTER
+	header_right.add_theme_constant_override("separation", 4)
+	header.add_child(header_right)
+
+	var season = Label.new()
+	season.text = "第一赛季 · 王座崛起"
+	season.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	UITheme.apply_label(season, 18, Color(UITheme.GOLD, 0.88))
+	header_right.add_child(season)
+
+	var version_top = Label.new()
+	version_top.name = "VersionLabel"
+	version_top.text = "%s  ·  Godot 4.7" % AppVersion.display()
+	version_top.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	UITheme.apply_label(version_top, 16, Color(UITheme.STONE).lightened(0.25))
+	header_right.add_child(version_top)
+
+	# ---------- 主体：左模式 / 中圣徽 / 右辅助 ----------
+	var body = HBoxContainer.new()
+	body.name = "Body"
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 18)
+	layout.add_child(body)
+
+	var left_col = VBoxContainer.new()
+	left_col.name = "PrimaryColumn"
+	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_col.size_flags_stretch_ratio = 1.02
+	left_col.add_theme_constant_override("separation", 14)
+	body.add_child(left_col)
+
+	var primary_data = [
+		["⚔️", "单人征战", "配置文明、难度与地图", "primary", Callable(self, "_on_play_pressed")],
+		["🌐", "联机对战", "ENet / WebSocket / Steam 房间", "primary", Callable(self, "_on_multiplayer_pressed")],
+		["🏰", "战役闯关", "固定关卡 · 任务目标 · 星级挑战", "book", Callable(self, "_on_campaign_pressed")],
+	]
+	for data in primary_data:
+		var card = _make_tile_button(data[0], data[1], data[2], data[3], Vector2(0, 250))
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.pressed.connect(data[4])
+		left_col.add_child(card)
+		_intro_items.append(card)
+		if data[1] == "单人征战":
+			UITheme.pulse(card, 1.015, 1.2)
+		else:
+			UITheme.hover_scale(card)
+		if data[1] == "战役闯关":
+			card.tooltip_text = "闯关模式：固定地图与任务目标，完成后获得星级评价"
+
+	var center_col = VBoxContainer.new()
+	center_col.name = "SealColumn"
+	center_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center_col.size_flags_stretch_ratio = 0.96
+	center_col.add_theme_constant_override("separation", 0)
+	body.add_child(center_col)
+
+	var seal = ThroneSeal.new()
+	seal.custom_minimum_size = Vector2(0, 560)
+	seal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	seal.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	center_col.add_child(seal)
+
+	var seal_caption = Label.new()
+	seal_caption.text = "王 座 大 厅"
+	seal_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_label(seal_caption, 22, Color(UITheme.GOLD, 0.82))
+	center_col.add_child(seal_caption)
+
+	var seal_hint = Label.new()
+	seal_hint.text = "选择你的征途"
+	seal_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_label(seal_hint, 15, Color(UITheme.PARCHMENT, 0.45))
+	center_col.add_child(seal_hint)
+
+	var right_col = VBoxContainer.new()
+	right_col.name = "SupportColumn"
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.size_flags_stretch_ratio = 1.02
+	right_col.add_theme_constant_override("separation", 14)
+	body.add_child(right_col)
+
+	var support_grid = GridContainer.new()
+	support_grid.columns = 2
+	support_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	support_grid.add_theme_constant_override("h_separation", 14)
+	support_grid.add_theme_constant_override("v_separation", 14)
+	right_col.add_child(support_grid)
+
+	var support_data = [
+		["📖", "单位图鉴", "十国兵种与建筑", "book", Callable(self, "_on_units_pressed")],
+		["🎓", "新兵训练营", "26 关渐进教学", "muted", Callable(self, "_on_tutorial_pressed")],
+		["🗺️", "地图编辑器", "绘制并分享地图", "book", Callable(self, "_on_map_editor_pressed")],
+		["🎬", "录像回放", "回看单机/联机录像", "book", Callable(self, "_on_replays_pressed")],
+	]
+	for data in support_data:
+		var card = _make_tile_button(data[0], data[1], data[2], data[3], Vector2(0, 250))
+		card.pressed.connect(data[4])
+		support_grid.add_child(card)
+		_intro_items.append(card)
+		UITheme.hover_scale(card)
+
+	# ---------- 底部宫廷工具带 ----------
+	var belt = PanelContainer.new()
+	belt.name = "ToolBelt"
+	belt.custom_minimum_size = Vector2(0, 92)
+	belt.add_theme_stylebox_override("panel", _map_panel_style())
+	layout.add_child(belt)
+	var belt_margin = MarginContainer.new()
+	belt_margin.add_theme_constant_override("margin_left", 16)
+	belt_margin.add_theme_constant_override("margin_right", 16)
+	belt_margin.add_theme_constant_override("margin_top", 10)
+	belt_margin.add_theme_constant_override("margin_bottom", 10)
+	belt.add_child(belt_margin)
+	var belt_row = HBoxContainer.new()
+	belt_row.add_theme_constant_override("separation", 12)
+	belt_margin.add_child(belt_row)
+
+	var belt_data = [
+		["📘", "操作指南", "book", Callable(self, "_on_guide_pressed")],
+		["📜", "科技总览", "book", Callable(self, "_on_tech_overview_pressed")],
+		["📜", "更新日志", "muted", Callable(self, "_on_changelog_pressed")],
+		["⚙", "设  置", "muted", Callable(self, "_on_settings_pressed")],
+		["🚪", "退出游戏", "danger", Callable(self, "_on_quit_pressed")],
+	]
+	for data in belt_data:
+		var belt_kind := String(data[2])
+		var belt_cb: Callable = data[3]
+		var btn = _make_menu_button("%s  %s" % [data[0], data[1]], Vector2.ZERO, belt_kind)
+		btn.custom_minimum_size = Vector2(0, 68)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.add_theme_font_size_override("font_size", 22)
+		btn.pressed.connect(belt_cb)
+		belt_row.add_child(btn)
+		_intro_items.append(btn)
+		UITheme.hover_scale(btn, 1.02, 0.1)
+		if data[1] == "更新日志":
+			_changelog_btn = btn
+			_attach_new_badge(btn, UITheme.FONT_SM)
+		if data[1] == "设  置":
+			btn.tooltip_text = "音量、画质、相机与游戏设置"
+
+	# 顶部金线
+	var top_line = ColorRect.new()
+	top_line.color = Color(UITheme.GOLD, 0.85)
+	top_line.position = Vector2(0, 0)
+	top_line.size = Vector2(size.x, 4)
+	add_child(top_line)
+
+# ==================== 桌面版：征服地图布局（旧方案保留备用） ====================
 # 主视觉不是战场截图，而是一张纯 UI 绘制的帝国疆域图：模式入口是发光城池节点。
 func _build_conquest_layout() -> void:
 	var bg = ColorRect.new()
@@ -1349,7 +1567,7 @@ func _on_quit_pressed():
 # 结构：标题 + 可滚动竖排配置区（国家/AI 难度/模式/地图/快速模式/按钮）。
 
 func _build_mobile_layout() -> void:
-	var mobile_map = ConquestMapBackground.new()
+	var mobile_map = ThroneHallBackground.new()
 	mobile_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(mobile_map)
 
