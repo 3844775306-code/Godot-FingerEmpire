@@ -63,6 +63,10 @@ var _gather_approach_time: float = 0.0
 var _gather_last_distance: float = -1.0
 var _gather_last_position: Vector3 = Vector3.ZERO
 var _gather_progress_timer: float = 0.0
+# 固定采集站位：按“接活时的方向”算一次。若每帧按农民当前位置重算，
+# 农民沿资源外缘绕行时站位点会跟着转，导致 A* 每 0.6 秒重算、路径反复闪烁。
+var _gather_goal_target_id: int = -1
+var _gather_goal_cache: Vector3 = Vector3.ZERO
 # 附近确实没有可采资源时的重搜节流，避免大量空闲农民每帧扫描
 var _gather_search_retry_ms: int = 0
 # 同一个资源反复寻路失败时按次数延长记忆，避免 5 秒到期后又选回同一个点
@@ -288,6 +292,9 @@ const FARMER_GATHER_SEARCH_SCALE: float = 0.7
 # 这个值同时用于“开始采集”的判定和移动层的最终接近（MovementController 引用它），
 # 改这里就能一次调整“农民站多远采集”。
 const GATHER_STANDOFF_GAP: float = 0.5
+# 实际接触判定要比站位点多留出 A* 格子量化误差：否则最后一个路径格
+# 离资源边缘可能还有 0.7~1 米，农民会“走到格点→路径耗尽→重算”反复闪路径。
+const GATHER_ACCEPT_GAP: float = 1.15
 
 # Åö×²·ÖÀë½ÚÁ÷
 
@@ -1067,7 +1074,7 @@ func needs_move_without_path() -> bool:
 		return not _at_work_site
 	# 采集/交付已经到接触距离：原地工作，不需要路径
 	if _order_is(UnitState.GATHERING) and current_target is WorldResource:
-		if _combat_edge_distance(current_target) <= 0.6:
+		if _combat_edge_distance(current_target) <= GATHER_ACCEPT_GAP:
 			return false
 	if _order_is(UnitState.DELIVERING) and delivery_target != null and is_instance_valid(delivery_target):
 		if _combat_edge_distance(delivery_target) <= DELIVER_CONTACT_SLACK:
@@ -2903,10 +2910,12 @@ func _tick_building_action(delta: float, bm) -> void:
 	# 农民要真正走到建筑外缘的施工位旁边才算到场；如果只走到施工位 1 米内
 	# 就停下，斜向施工位本身可能已经在建筑外缘 1 米外，建筑端按外缘距离
 	# 复核时会判定“没到场”，出现农民播放施工动作但进度条一直 0。
-	var reach: float = 0.6
+	var reach: float = 0.9
 	if not _at_work_site:
 		if dist <= reach:
 			_at_work_site = true
+			if b.has_method("force_refresh_builder_cache"):
+				b.force_refresh_builder_cache()
 			if _movement:
 				_movement.stop()
 			velocity = Vector3.ZERO
@@ -3251,7 +3260,7 @@ func _process_action(delta, bm):
 		var h_dist = h_diff.length() - body_radius - target_radius
 
 		if current_target is WorldResource:
-			if h_dist <= GATHER_STANDOFF_GAP:
+			if h_dist <= GATHER_ACCEPT_GAP:
 				_clear_resource_unreachable(current_target)
 				_gather_approach_time = 0.0
 				_gather_last_distance = -1.0
@@ -3290,7 +3299,7 @@ func _process_action(delta, bm):
 				# 但资源静止，已有路径仍指向同一站位时不要重发 A*：后期几十个农民
 				# 每次行为更新都重算一次路径，会把 A* 线程/主线程一起拖满。
 				_gather_repath_timer -= delta
-				var gather_goal: Vector3 = _gather_standoff_position(current_target)
+				var gather_goal: Vector3 = _gather_goal_for(current_target)
 				var need_gather_path: bool = _movement.astar_path.is_empty()
 				if not need_gather_path:
 					need_gather_path = _movement.astar_target.distance_to(gather_goal) > 1.5
@@ -3304,6 +3313,7 @@ func _process_action(delta, bm):
 						if _gather_alt_tries <= 8:
 							var alt: Vector3 = _gather_standoff_alt(current_target, _gather_alt_tries)
 							if alt != Vector3.ZERO:
+								_gather_goal_cache = alt
 								_gather_repath_timer = 0.25
 								_movement.set_move_target(alt)
 								if not (_movement.move_path_failed and _movement.astar_path.is_empty()):
@@ -4193,6 +4203,13 @@ func _spawn_effect_marker(target, color: Color):
 # 这样单位才会真的走到 0.5 米的采集停靠间距，而不是停在两米开外。
 # 采集站位点的备选角度：资源被别的资源/建筑/水围住时，原来的站位点可能根本没路，
 # 农民会一直"有采集命令但不动"（实测这类占静止样本 34/103，且 A* 队列为 0、寻路标记为失败）。
+func _gather_goal_for(res) -> Vector3:
+	var rid: int = res.get_instance_id() if res != null and is_instance_valid(res) else -1
+	if rid != _gather_goal_target_id or _gather_goal_cache == Vector3.ZERO:
+		_gather_goal_target_id = rid
+		_gather_goal_cache = _gather_standoff_position(res)
+	return _gather_goal_cache
+
 func _gather_standoff_alt(res, attempt: int) -> Vector3:
 	if res == null or not is_instance_valid(res):
 		return Vector3.ZERO
@@ -4650,6 +4667,8 @@ func _execute_command(cmd: Dictionary):
 				return
 			current_target = gather_cmd_target
 			_clear_resource_mark(gather_cmd_target)
+			_gather_goal_target_id = -1
+			_gather_goal_cache = Vector3.ZERO
 			_gather_approach_time = 0.0
 			_gather_last_distance = -1.0
 			_gather_last_position = global_position
@@ -4829,6 +4848,8 @@ func gather_at(source):
 	# 玩家手动点采集时解除“不可达”标记，让命令立即生效；失败次数保留用于退避
 	_clear_resource_mark(source)
 	_gather_alt_tries = 0
+	_gather_goal_target_id = -1
+	_gather_goal_cache = Vector3.ZERO
 	_queue_command({"type": "gather", "target": source})
 
 func attack_move_to(pos: Vector3):

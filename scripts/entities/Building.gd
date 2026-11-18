@@ -602,7 +602,7 @@ func active_builder_count() -> int:
 			var unit_dx: float = u.global_position.x - u._work_slot_pos.x
 			var unit_dz: float = u.global_position.z - u._work_slot_pos.z
 			var unit_to_slot: float = sqrt(unit_dx * unit_dx + unit_dz * unit_dz)
-			if slot_edge_gap <= 1.8 and unit_to_slot <= 1.2:
+			if slot_edge_gap <= 2.0 and unit_to_slot <= 1.5:
 				n += 1
 	return n
 
@@ -610,6 +610,10 @@ func _refresh_builder_cache(delta: float) -> void:
 	_builder_cache_timer -= delta
 	if _builder_cache_timer > 0.0:
 		return
+	force_refresh_builder_cache()
+
+# 农民刚站定/刚登记时立即刷新一次，避免最长 0.25 秒的进度条“到了却不动”。
+func force_refresh_builder_cache() -> void:
 	_builder_cache_timer = 0.25
 	builder_count_cache = builder_count()
 	active_builder_count_cache = active_builder_count()
