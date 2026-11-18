@@ -7,6 +7,7 @@ const MapPresets = preload("res://scripts/map/MapPresets.gd")
 const TEX_SIZE = 512
 # 地图边缘裙边向下延伸的深度（米）：从侧面看地形是"有厚度的一块地"，而不是一张纸
 const CLIFF_SKIRT_DEPTH: float = 3.5
+var _environment_applied: bool = false
 
 # 强制覆盖地图尺寸（0表示使用全局常量）
 var map_size_override: int = 0
@@ -130,6 +131,7 @@ func _ready():
 	_create_visual_and_texture()
 	_create_chunked_collisions()
 	_add_water_box()
+	_apply_battle_environment()
 	map_generated = true
 
 # 服务器发来的完整地图数据直接覆盖
@@ -181,6 +183,8 @@ func apply_received_map(p_terrain: Array, p_height: Array, p_resources: Array, p
 	# 重新生成视觉、碰撞、导航
 	_create_visual_and_texture()
 	_create_chunked_collisions()
+	_add_water_box()
+	_apply_battle_environment()
 	print("[地图] 已应用服务器地图，尺寸:", size)
 
 # 玩家自定义地图：地形/高度/覆盖层/资源/双城堡锚点直接覆盖生成结果。
@@ -226,6 +230,7 @@ func apply_custom_map(data: Dictionary) -> void:
 	_create_visual_and_texture()
 	_create_chunked_collisions()
 	_add_water_box()
+	_apply_battle_environment()
 	map_generated = true
 	print("[地图] 已应用自定义地图:", String(data.get("name", "未命名")), " 尺寸:", size)
 
@@ -3092,7 +3097,7 @@ func apply_fog(explored: Array, visible: Array) -> bool:
 			var y_end = int(floor(float(y + 1) / size * TEX_SIZE))
 			var rect := Rect2i(x_start, y_start, x_end - x_start, y_end - y_start)
 			if not ex:
-				terrain_image.fill_rect(rect, Color(0.1, 0.1, 0.1, 1.0))
+				terrain_image.fill_rect(rect, Color(0.13, 0.16, 0.19, 1.0))
 			elif not vis:
 				# 整块拷贝预生成的压暗底图：比逐像素重算颜色快得多，同时保住草丛图案
 				terrain_image.blit_rect(_dark_image, rect, Vector2i(x_start, y_start))
@@ -3107,17 +3112,64 @@ func apply_fog(explored: Array, visible: Array) -> bool:
 	terrain_texture.update(terrain_image)
 	return true
 
+# ---------- 战场外围与天空 ----------
+# 地图边界外不参与玩法。用程序化天空的下半球充当远景海面/地平线，
+# 并加轻雾把地图边缘与背景融在一起；不新增玩法网格。
+
+func _apply_battle_environment() -> void:
+	if _environment_applied:
+		return
+	var we := get_parent().get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if we == null or we.environment == null:
+		return
+	var pal: Dictionary = map_preset.get("palette", {})
+	var plain := _pal_color(pal, "plain_low", Color(0.14, 0.30, 0.15))
+	var env: Environment = we.environment.duplicate()
+	env.background_mode = Environment.BG_SKY
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.25, 0.47, 0.74)
+	sky_mat.sky_horizon_color = Color(0.86, 0.78, 0.64).lerp(plain.lightened(0.35), 0.10)
+	sky_mat.sky_curve = 0.16
+	sky_mat.ground_bottom_color = Color(0.035, 0.14, 0.22)
+	sky_mat.ground_horizon_color = Color(0.42, 0.60, 0.72)
+	sky_mat.ground_curve = 0.08
+	sky_mat.sun_angle_max = 10.0
+	sky_mat.sun_curve = 0.12
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_color = Color(0.74, 0.80, 0.88)
+	env.ambient_light_energy = 0.78
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_exposure = 0.95
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.73, 0.77, 0.83)
+	env.fog_light_energy = 0.55
+	env.fog_density = 0.0008
+	env.fog_aerial_perspective = 0.35
+	env.fog_sky_affect = 0.15
+	we.environment = env
+	var sun := get_parent().get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if sun != null:
+		sun.light_color = Color(1.0, 0.97, 0.90)
+		sun.light_energy = 2.2
+	_environment_applied = true
+
 # ---------- 工具函数 ----------
 
 func _add_water_box():
 		var size = _get_map_size()
+		var old_water := get_node_or_null("WaterBox")
+		if old_water != null:
+			old_water.queue_free()
 		var w = MeshInstance3D.new()
 		w.name = "WaterBox"
 		var plane = PlaneMesh.new()
 		plane.size = Vector2(size, size)
 		# 细分后才能看到顶点波浪与船只附近的涟漪（默认 4 个顶点几乎没有任何位移）
-		plane.subdivide_width = 128
-		plane.subdivide_depth = 128
+		plane.subdivide_width = 160
+		plane.subdivide_depth = 160
 		w.mesh = plane
 		w.position = Vector3(0, WATER_WORLD_Y, 0)
 		# 水面单独占一层，镜像相机剔除这一层，避免镜子反射自身
@@ -3127,6 +3179,9 @@ func _add_water_box():
 			var mat = ShaderMaterial.new()
 			mat.shader = shader
 			mat.set_shader_parameter("fog_tex", terrain_texture)
+			# 深蓝色海面，避免天空反射把水上世界染成一片灰。
+			mat.set_shader_parameter("water_color", Color(0.045, 0.28, 0.46, 0.92))
+			mat.set_shader_parameter("reflect_strength", 0.55)
 			# 船只位置数组必须先把长度对齐到着色器里的固定数组大小
 			var empty_boats := PackedVector3Array()
 			empty_boats.resize(BOAT_SHADER_SLOTS)
