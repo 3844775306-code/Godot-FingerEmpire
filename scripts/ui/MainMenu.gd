@@ -248,7 +248,8 @@ func _build_throne_layout() -> void:
 	var left_col = VBoxContainer.new()
 	left_col.name = "PrimaryColumn"
 	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_col.size_flags_stretch_ratio = 1.02
+	left_col.size_flags_stretch_ratio = 0.86
+	left_col.alignment = BoxContainer.ALIGNMENT_CENTER
 	left_col.add_theme_constant_override("separation", 14)
 	body.add_child(left_col)
 
@@ -258,8 +259,8 @@ func _build_throne_layout() -> void:
 		["🏰", "战役闯关", "固定关卡 · 任务目标 · 星级挑战", "book", Callable(self, "_on_campaign_pressed")],
 	]
 	for data in primary_data:
-		var card = _make_tile_button(data[0], data[1], data[2], data[3], Vector2(0, 250))
-		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var card = _make_tile_button(data[0], data[1], data[2], data[3], Vector2(0, 172))
+		card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		card.pressed.connect(data[4])
 		left_col.add_child(card)
 		_intro_items.append(card)
@@ -273,7 +274,7 @@ func _build_throne_layout() -> void:
 	var center_col = VBoxContainer.new()
 	center_col.name = "SealColumn"
 	center_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center_col.size_flags_stretch_ratio = 0.96
+	center_col.size_flags_stretch_ratio = 1.24
 	center_col.add_theme_constant_override("separation", 0)
 	body.add_child(center_col)
 
@@ -298,13 +299,14 @@ func _build_throne_layout() -> void:
 	var right_col = VBoxContainer.new()
 	right_col.name = "SupportColumn"
 	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_col.size_flags_stretch_ratio = 1.02
+	right_col.size_flags_stretch_ratio = 0.86
+	right_col.alignment = BoxContainer.ALIGNMENT_CENTER
 	right_col.add_theme_constant_override("separation", 14)
 	body.add_child(right_col)
 
 	var support_grid = GridContainer.new()
 	support_grid.columns = 2
-	support_grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	support_grid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	support_grid.add_theme_constant_override("h_separation", 14)
 	support_grid.add_theme_constant_override("v_separation", 14)
 	right_col.add_child(support_grid)
@@ -316,7 +318,8 @@ func _build_throne_layout() -> void:
 		["🎬", "录像回放", "回看单机/联机录像", "book", Callable(self, "_on_replays_pressed")],
 	]
 	for data in support_data:
-		var card = _make_tile_button(data[0], data[1], data[2], data[3], Vector2(0, 250))
+		var card = _make_tile_button(data[0], data[1], data[2], data[3], Vector2(0, 172))
+		card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		card.pressed.connect(data[4])
 		support_grid.add_child(card)
 		_intro_items.append(card)
@@ -2022,3 +2025,4 @@ func _mobile_volume_row(label_text: String, value: float, setter: Callable, slid
 		setter.call(v / 100.0)
 	)
 	return row
+

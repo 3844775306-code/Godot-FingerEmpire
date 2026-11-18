@@ -235,11 +235,25 @@ func request_build(building_id: int, pos: Vector3, facing: Vector3, critical: bo
 func is_processing_build_request() -> bool:
 	return _processing_build_request
 
+func _build_request_priority(req: Dictionary) -> int:
+	var bid: int = int(req.get("building_id", -1))
+	if bid == 21: return 0      # 兵营
+	if bid == 28: return 1      # 民居
+	if bid in [25, 26, 27]: return 3  # 塔/墙
+	return 2
+
 func _process_build_requests() -> void:
 	if _processing_build_request or _build_requests.is_empty() or ai == null or ai.battle == null:
 		return
 	var now: float = float(_ctx.game_time())
-	for key in _build_requests.keys():
+	var keys: Array = _build_requests.keys()
+	# 兵营优先于民居/城墙；否则大量低优先级请求会把 3 次重试机会吃光。
+	keys.sort_custom(func(a, b):
+		return _build_request_priority(_build_requests[a]) < _build_request_priority(_build_requests[b])
+	)
+	for key in keys:
+		if not _build_requests.has(key):
+			continue
 		var req: Dictionary = _build_requests[key]
 		if now - float(req.created_at) > BUILD_REQUEST_TTL or int(req.tries) >= BUILD_REQUEST_TRIES:
 			_build_requests.erase(key)

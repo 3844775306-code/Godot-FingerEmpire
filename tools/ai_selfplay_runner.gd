@@ -27,6 +27,7 @@ var _diff: String = "HELL"
 var _time_scale: float = 8.0
 var _immortal: bool = true
 var _progression: String = "research"
+var _fast_mode: bool = false
 var _out_root: String = OUT_ROOT
 
 var _battle: Node = null
@@ -41,8 +42,8 @@ func _ready() -> void:
 	_parse_args()
 	_ensure_out_dir()
 	_last_usec = Time.get_ticks_usec()
-	print("[SELFPLAY] config seeds=%s minutes=%.0f mode=%s diff=%s scale=%.0f immortal=%s prog=%s" % [
-		str(_seeds), _minutes, _mode, _diff, _time_scale, str(_immortal), _progression])
+	print("[SELFPLAY] config seeds=%s minutes=%.0f mode=%s diff=%s scale=%.0f immortal=%s prog=%s fast=%s" % [
+		str(_seeds), _minutes, _mode, _diff, _time_scale, str(_immortal), _progression, str(_fast_mode)])
 	print("[SELFPLAY] out=", ProjectSettings.globalize_path(_out_root))
 	for s in _seeds:
 		await _run_seed(int(s))
@@ -87,6 +88,8 @@ func _parse_args() -> void:
 				_immortal = v != "0" and v.to_lower() != "false"
 			"prog":
 				_progression = v.to_lower()
+			"fast":
+				_fast_mode = v != "0" and v.to_lower() != "false"
 			"out":
 				_out_root = v
 	if _seeds.is_empty():
@@ -117,6 +120,7 @@ func _apply_settings(seed_id: int) -> void:
 	GameSettings.red_ai_difficulty = _difficulty_value()
 	GameSettings.progression_mode = GameSettings.ProgressionMode.RESEARCH \
 			if _progression.begins_with("research") else GameSettings.ProgressionMode.CLASSIC
+	GameSettings.fast_mode = _fast_mode
 	GameSettings.is_ffa = false
 	match _mode:
 		"1v1":
@@ -261,6 +265,46 @@ func _peer_row(ai) -> Dictionary:
 	row["threat"] = -1
 	row["posture"] = -1
 	row["ring"] = -1
+	row["gold"] = 0
+	row["wood"] = 0
+	row["stone"] = 0
+	row["food"] = 0
+	row["buildings"] = 0
+	row["buildings_under"] = 0
+	row["queued_units"] = 0
+	row["houses"] = 0
+	row["barracks"] = 0
+	row["walls"] = 0
+	row["towers"] = 0
+	row["queued_army"] = 0
+	if ai.has_method("_get_resources"):
+		var res: Dictionary = ai._get_resources()
+		row["gold"] = int(res.get("gold", 0))
+		row["wood"] = int(res.get("wood", 0))
+		row["stone"] = int(res.get("stone", 0))
+		row["food"] = int(res.get("food", 0))
+	if _battle != null and _battle.get("_buildings") != null:
+		for b in _battle._buildings:
+			if not is_instance_valid(b) or int(b.owner_peer_id) != peer:
+				continue
+			if int(b.health) <= 0:
+				continue
+			if float(b.get("build_timer")) > 0.0:
+				row["buildings_under"] = int(row["buildings_under"]) + 1
+			else:
+				row["buildings"] = int(row["buildings"]) + 1
+			match int(b.entity_id):
+				28: row["houses"] = int(row["houses"]) + 1
+				21: row["barracks"] = int(row["barracks"]) + 1
+				27: row["walls"] = int(row["walls"]) + 1
+				25, 26: row["towers"] = int(row["towers"]) + 1
+			var q = b.get("production_queue")
+			if q is Array:
+				row["queued_units"] = int(row["queued_units"]) + q.size()
+				for uid in q:
+					var cfg: Dictionary = EntityDatabase.get_config(int(uid))
+					if int(cfg.get("target_type", 0)) > 0:
+						row["queued_army"] = int(row["queued_army"]) + 1
 	var d = ai.get("_defense")
 	if ai.has_method("get_situation_summary"):
 		var ss: Dictionary = ai.get_situation_summary()
@@ -293,15 +337,19 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 		f.close()
 	var p: FileAccess = FileAccess.open(peers_path, FileAccess.WRITE)
 	if p != null:
-		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch")
+		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army")
 		for r in rows:
 			for pr in r["peers"]:
-				p.store_line("%d,%.0f,%d,%d,%d,%d,%d,%d,%d,%d,%s,%d,%d,%d,%.3f,%d" % [
+				p.store_line("%d,%.0f,%d,%d,%d,%d,%d,%d,%d,%d,%s,%d,%d,%d,%.3f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d" % [
 					seed_id, float(r["t"]), int(pr["peer"]), int(pr["team"]), int(pr["phase"]),
 					int(pr["land"]), int(pr["field"]), int(pr["workers"]), int(pr["queued_workers"]),
 					int(pr["builders"]), String(pr["train_block"]),
 					int(pr["threat"]), int(pr["posture"]), int(pr["ring"]),
-					float(pr["src_usec"]), int(pr["src_mismatch"])])
+					float(pr["src_usec"]), int(pr["src_mismatch"]),
+					int(pr["gold"]), int(pr["wood"]), int(pr["stone"]), int(pr["food"]),
+					int(pr["buildings"]), int(pr["buildings_under"]), int(pr["queued_units"]),
+					int(pr["houses"]), int(pr["barracks"]), int(pr["walls"]), int(pr["towers"]),
+					int(pr["queued_army"])])
 		p.close()
 	return samples_path
 
@@ -350,7 +398,7 @@ func _write_summary() -> void:
 		"config": {
 			"seeds": _seeds, "minutes": _minutes, "sample": _sample_interval,
 			"mode": _mode, "difficulty": _diff, "time_scale": _time_scale,
-			"immortal": _immortal, "progression": _progression,
+			"immortal": _immortal, "progression": _progression, "fast_mode": _fast_mode,
 		},
 		"seeds": _summaries,
 	}

@@ -1961,7 +1961,7 @@ func _ready():
 	# P3.3：固定周期计时器统一交给 AIClock（时钟按帧推进，精度与逐帧自减一致）。
 	_ai_clock.add("income", 10.0)
 	_ai_clock.add("stone_share", 5.0)
-	_ai_clock.add("hunt", 8.0)
+	_ai_clock.add("hunt", 15.0)
 	_ai_clock.add("upgrade_cycle", 20.0)
 	_ai_clock.add("defense_gap", DEFENSE_CHECK_INTERVAL)
 	_situation = AISituationScript.new()
@@ -2611,8 +2611,10 @@ func _decide_stage_4() -> void:
 # A6：决策阶段 5
 func _decide_stage_5() -> void:
 	_update_resource_pressure(_last_delta)
-	_ensure_house_quota()
+	# 先保证兵营，再补民居：否则建造请求会被一堆民居/城墙占满，
+	# 出现“资源满仓、12 农民、5 分钟 0 兵营”的停摆。
 	_ensure_military_producer_quota()
+	_ensure_house_quota()
 
 
 # A6：决策阶段 6
@@ -3756,6 +3758,9 @@ func _ai_hunt_animals(delta):
 	# 持续狩猎：每 8 秒补齐一次猎手，动物死了能自动换目标（节拍交给 AIClock）。
 	if _ai_clock == null or not _ai_clock.due("hunt"):
 		return
+	# 普通地图只有食物真的紧张时才打猎；否则把农民留在采集/建造上。
+	if not _is_hunting_heavy_map() and not _food_emergency():
+		return
 
 	# 只派农民；农民总数超过 15 才分人出去，前期不打断采集
 	var peasants: Array = []
@@ -3810,7 +3815,7 @@ func _ai_hunt_animals(delta):
 		if hunters.has(e): continue
 		if e.current_order == "" and e.current_target == null:
 			candidates.append(e)
-	if candidates.size() < need:
+	if candidates.size() < need and _food_emergency():
 		for e in peasants:
 			if hunters.has(e) or candidates.has(e): continue
 			candidates.append(e)
@@ -5407,6 +5412,9 @@ func _director_log() -> void:
 	print("[DIRECTOR] p%d t=%.0f %s" % [my_peer_id, float(battle.game_time), get_role_summary()])
 
 func _process_line_3():
+	# 开局 20 秒后仍没兵营时，先让 WorkerDirector 把建造位留给兵营。
+	if count_building(21) <= 0 and battle != null and battle.game_time >= 20.0:
+		return
 	if count_building(28) < _effective_house_target() and can_afford_building(28):
 		var hp2 = _find_build_position_near_own(28)
 		if hp2 != Vector3.ZERO and _force_house_builder(hp2):
@@ -5462,6 +5470,8 @@ func _required_house_count() -> int:
 # 民居优先于造兵/攒投石机资源；这里绕过 reserve 检查，只确认木材足够。
 # 否则人口满时 AI 会先把木材花在别处，导致“到点没有 X 座民居”。
 func _ensure_house_quota() -> void:
+	if battle != null and count_building(21) <= 0 and battle.game_time >= 20.0:
+		return
 	# 接近人口上限时 effective 会抬到 12；旧实现只按“第 X 分钟 X 座”造到 8，
 	# 结果人口满了但民居目标还是 8，军队长期卡在 40/50 人口。
 	var required: int = maxi(_required_house_count(), _effective_house_target())
@@ -6238,7 +6248,7 @@ var _panel_bg_style: StyleBoxFlat = null   # 面板底板样式（按友方/敌�
 var _last_relation: int = -2               # 上次计算的敌我关系，避免每帧重设样式
 var _last_panel_nation: Color = Color(-1, -1, -1, -1)  # 上次使用的国家底色，用于检测 nation 延迟写入
 # 狩猎：固定派几个农民持续打猎，农民总数超过阈值才开始（避免前期断经济）
-const HUNT_PEASANT_COUNT: int = 5
+const HUNT_PEASANT_COUNT: int = 3
 # 目标农民数 12 时也要能分出猎手；旧值 15 与阶段目标 15 重合，条件永远不成立。
 const HUNT_MIN_PEASANTS: int = 12
 
