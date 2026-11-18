@@ -3,6 +3,7 @@ extends Control
 
 const BattleStatsData = preload("res://scripts/core/BattleStats.gd")
 const BattleStatsChartScript = preload("res://scripts/ui/BattleStatsChart.gd")
+const BattleEvaluationRadarScript = preload("res://scripts/ui/BattleEvaluationRadar.gd")
 
 var stats = null
 var mode: String = "nation"
@@ -24,6 +25,13 @@ var _perf_units_chart = null
 var _perf_fps_summary: Label = null
 var _perf_units_summary: Label = null
 var _astar_summary: Label = null
+var _chart_box: Control = null
+var _side_box: Control = null
+var _radar_box: Control = null
+var _radar_chart = null
+var _radar_scores: RichTextLabel = null
+var _radar_btn: Button = null
+var _radar_mode: bool = false
 
 # 手机端字号放大倍率：设计空间 2400 宽 ≈ 674dp，桌面 13 号字只有约 3.6dp，按 2.6 倍放到约 9.5dp
 func _fs(base: int) -> int:
@@ -216,6 +224,11 @@ func _build_ui() -> void:
 		metric_buttons[m["id"]] = b
 		metric_grid.add_child(b)
 
+	_radar_btn = _make_button("📊 AI/玩家评分", 160)
+	_radar_btn.toggle_mode = true
+	_radar_btn.pressed.connect(_toggle_radar)
+	controls.add_child(_radar_btn)
+
 	# ── 图表与图例 ──
 	var body: Container
 	if _mobile:
@@ -234,6 +247,7 @@ func _build_ui() -> void:
 	chart_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	chart_box.add_theme_constant_override("separation", 6)
 	body.add_child(chart_box)
+	_chart_box = chart_box
 
 	chart_title = Label.new()
 	chart_title.text = "资源累计获取  ·  按国家"
@@ -250,6 +264,7 @@ func _build_ui() -> void:
 	side.custom_minimum_size = Vector2(0, 0) if _mobile else Vector2(420, 0)
 	side.add_theme_constant_override("separation", 8)
 	body.add_child(side)
+	_side_box = side
 
 	legend_title = Label.new()
 	legend_title.text = "图例 / 最终值"
@@ -276,6 +291,34 @@ func _build_ui() -> void:
 	hint.add_theme_font_size_override("font_size", _fs(13))
 	hint.add_theme_color_override("font_color", Color(0.58, 0.68, 0.82))
 	side.add_child(hint)
+
+	# ── AI/玩家评分雷达（切换查看） ──
+	var radar_box: Container
+	if _mobile:
+		radar_box = VBoxContainer.new()
+	else:
+		radar_box = HBoxContainer.new()
+		radar_box.add_theme_constant_override("separation", 16)
+	radar_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	radar_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	radar_box.visible = false
+	body.add_child(radar_box)
+	_radar_box = radar_box
+
+	_radar_chart = BattleEvaluationRadarScript.new()
+	_radar_chart.custom_minimum_size = Vector2(0, UILayout.dp(260.0)) if _mobile else Vector2(720, 430)
+	_radar_chart.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_radar_chart.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	radar_box.add_child(_radar_chart)
+
+	_radar_scores = RichTextLabel.new()
+	_radar_scores.bbcode_enabled = true
+	_radar_scores.fit_content = true
+	_radar_scores.custom_minimum_size = Vector2(0, UILayout.dp(140.0)) if _mobile else Vector2(430, 0)
+	_radar_scores.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_radar_scores.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_radar_scores.add_theme_font_size_override("normal_font_size", _fs(15))
+	radar_box.add_child(_radar_scores)
 
 	# ── 性能专栏：帧率 / 总单位数 ──
 	var perf_panel := PanelContainer.new()
@@ -408,6 +451,39 @@ func _on_metric_pressed(p_metric: String) -> void:
 	metric = p_metric
 	_refresh()
 
+func _toggle_radar() -> void:
+	_radar_mode = _radar_btn != null and _radar_btn.button_pressed
+	if _chart_box:
+		_chart_box.visible = not _radar_mode
+	if _side_box:
+		_side_box.visible = not _radar_mode
+	if _radar_box:
+		_radar_box.visible = _radar_mode
+	_refresh()
+
+func _refresh_radar() -> void:
+	if _radar_chart == null or _radar_scores == null or stats == null:
+		return
+	var ev: Dictionary = stats.get_evaluation()
+	_radar_chart.set_data(ev)
+	var parts: Array = ev.get("participants", [])
+	if parts.is_empty():
+		_radar_scores.text = "[color=#7f8fa6]暂无评分数据[/color]"
+		return
+	var colors := ["#f2cf63", "#52c7ff", "#ff6b57", "#6be38f"]
+	var text := "[b]六维评分 · 综合[/b]\n"
+	for i in range(parts.size()):
+		var p: Dictionary = parts[i]
+		var scores: Dictionary = p.get("scores", {})
+		var color: String = colors[i % colors.size()]
+		text += "\n[b][color=%s]%s[/color][/b]  [color=#f2cf63]%d[/color]\n" % [
+			color, String(p.get("name", "?")), int(p.get("overall", 0))]
+		text += "[color=#9fb0c8]结果 %d · 经济 %d · 军事 %d[/color]\n" % [
+			int(scores.get("result", 0)), int(scores.get("economy", 0)), int(scores.get("military", 0))]
+		text += "[color=#9fb0c8]发展 %d · 地图 %d · 执行 %d[/color]\n" % [
+			int(scores.get("development", 0)), int(scores.get("map", 0)), int(scores.get("execution", 0))]
+	_radar_scores.text = text
+
 func _refresh() -> void:
 	if stats == null:
 		return
@@ -422,6 +498,7 @@ func _refresh() -> void:
 		metric_buttons[id].button_pressed = id == metric
 	_rebuild_legend(series)
 	_refresh_performance()
+	_refresh_radar()
 
 func _refresh_performance() -> void:
 	if stats == null or _perf_fps_chart == null or _perf_units_chart == null:

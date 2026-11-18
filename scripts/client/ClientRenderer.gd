@@ -2790,6 +2790,9 @@ func show_game_over(winner_team: int, stats_payload: Dictionary = {}):
 	if not stats_payload.is_empty():
 		var stats = StatsScript.new(null)
 		stats.load_payload(stats_payload)
+		# 客户端也保存一份本局评分，方便查看自己参与的对局历史。
+		if not stats.get_evaluation().is_empty():
+			stats.save_evaluation_history()
 		var stats_panel = StatsPanelScript.new()
 		stats_panel.name = "GameOverPanel"
 		stats_panel.restart_scene_path = "res://scenes/online_menu.tscn"

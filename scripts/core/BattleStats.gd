@@ -2,6 +2,8 @@ class_name BattleStats
 extends RefCounted
 
 const BattleEvaluation = preload("res://scripts/core/BattleEvaluation.gd")
+const AppVersion = preload("res://scripts/core/AppVersion.gd")
+const HISTORY_DIR: String = "user://battle_evaluations"
 
 # 战斗统计：累计指标在事件发生时累加，实时指标每 5 秒采样一次。
 # 结算面板按“国家”或“阵营”聚合，并提供全部 8 条曲线。
@@ -27,6 +29,7 @@ var samples: Array = []
 var duration: float = 0.0
 # A* 全局统计（总调用/预算分配/峰值/平均），由战斗管理器提供，联机结算时随 payload 下发
 var astar_stats: Dictionary = {}
+var evaluation: Dictionary = {}
 
 var _totals: Dictionary = {}      # key -> { gathered, produced, kills, damage }
 var _metas: Dictionary = {}       # key -> { owner, team, nation }
@@ -62,6 +65,7 @@ func finalize() -> void:
 		_capture_astar_stats()
 		if not was_finalized:
 			save_evaluation()
+			save_evaluation_history()
 
 func _capture_astar_stats() -> void:
 	if battle and battle.has_method("get_astar_stats"):
@@ -490,16 +494,26 @@ func format_value(metric_id: String, value: float) -> String:
 # 联机结算：只传采样结果，客户端不需要拥有战斗实体也能绘制曲线
 func export_payload() -> Dictionary:
 	_capture_astar_stats()
-	var evaluation := get_evaluation()
+	var eval_data := get_evaluation()
 	return {
 		"duration": duration,
 		"samples": samples,
 		"astar_stats": astar_stats,
-		"evaluation": evaluation,
+		"evaluation": eval_data,
 	}
 
+func load_payload(payload: Dictionary) -> void:
+	duration = float(payload.get("duration", 0.0))
+	samples = payload.get("samples", [])
+	astar_stats = payload.get("astar_stats", {})
+	evaluation = payload.get("evaluation", {})
+	_finalized = true
+
 func get_evaluation() -> Dictionary:
-	return BattleEvaluation.evaluate(self, battle)
+	if not evaluation.is_empty():
+		return evaluation.duplicate(true)
+	evaluation = BattleEvaluation.evaluate(self, battle)
+	return evaluation.duplicate(true)
 
 # 把评分导出到 user://，便于版本对比和外部脚本分析。
 func save_evaluation(path: String = "user://battle_evaluation.json") -> bool:
@@ -510,9 +524,56 @@ func save_evaluation(path: String = "user://battle_evaluation.json") -> bool:
 	file.close()
 	return true
 
-func load_payload(payload: Dictionary) -> void:
-	duration = float(payload.get("duration", 0.0))
-	samples = payload.get("samples", [])
-	astar_stats = payload.get("astar_stats", {})
-	_finalized = true
+# 每局单独存档，并维护一份 index.json 方便按时间对比。
+func save_evaluation_history() -> String:
+	var ev := get_evaluation()
+	if ev.is_empty():
+		return ""
+	DirAccess.make_dir_recursive_absolute(HISTORY_DIR)
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-")
+	var file_name := "battle_%s.json" % stamp
+	var path := "%s/%s" % [HISTORY_DIR, file_name]
+	var suffix := 1
+	while FileAccess.file_exists(path):
+		file_name = "battle_%s_%d.json" % [stamp, suffix]
+		path = "%s/%s" % [HISTORY_DIR, file_name]
+		suffix += 1
+	var data := ev.duplicate(true)
+	data["saved_at"] = Time.get_datetime_string_from_system()
+	data["app_version"] = AppVersion.version()
+	data["map_id"] = String(GameSettings.map_id)
+	data["mode"] = int(NetworkManager.selected_mode)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return ""
+	file.store_string(JSON.stringify(data, "  "))
+	file.close()
+	_update_history_index(file_name, data)
+	return path
+
+func _update_history_index(file_name: String, data: Dictionary) -> void:
+	var index_path := "%s/index.json" % HISTORY_DIR
+	var entries: Array = []
+	if FileAccess.file_exists(index_path):
+		var old := FileAccess.open(index_path, FileAccess.READ)
+		if old:
+			var parsed = JSON.parse_string(old.get_as_text())
+			old.close()
+			if parsed is Array:
+				entries = parsed
+	var summary := {
+		"file": file_name,
+		"saved_at": data.get("saved_at", ""),
+		"app_version": data.get("app_version", ""),
+		"map_id": data.get("map_id", ""),
+		"duration": float(data.get("duration", 0.0)),
+		"ranking": data.get("ranking", []),
+	}
+	entries.append(summary)
+	if entries.size() > 300:
+		entries = entries.slice(entries.size() - 300)
+	var out := FileAccess.open(index_path, FileAccess.WRITE)
+	if out:
+		out.store_string(JSON.stringify(entries, "  "))
+		out.close()
 
