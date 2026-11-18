@@ -3284,7 +3284,7 @@ func _process_action(delta, bm):
 				# 长时间既没有位移也没有接近资源：记成暂时不可达并换下一个。
 				# 不直接用 move_path_failed：黑名单/无 battle_manager 也会置位，
 				# 那不代表资源本身不可达。
-				if _gather_approach_time > GATHER_APPROACH_TIMEOUT:
+				if _gather_approach_time > _gather_approach_timeout_for(current_target):
 					_mark_resource_unreachable(current_target)
 					_gather_approach_time = 0.0
 					_gather_last_distance = -1.0
@@ -4210,6 +4210,14 @@ func _gather_goal_for(res) -> Vector3:
 		_gather_goal_cache = _gather_standoff_position(res)
 	return _gather_goal_cache
 
+func _gather_approach_timeout_for(res) -> float:
+	# 远处石矿/金矿要穿过半张图，固定 8 秒会把正常的远距离赶路误判成不可达。
+	# 按直线距离放宽到 12~35 秒；只要实际在移动/接近，上面的 1 秒检查仍会续命。
+	var d: float = 0.0
+	if res != null and is_instance_valid(res) and res is GameEntity:
+		d = global_position.distance_to(res.global_position)
+	return clampf(12.0 + d * 0.12, 12.0, 35.0)
+
 func _gather_standoff_alt(res, attempt: int) -> Vector3:
 	if res == null or not is_instance_valid(res):
 		return Vector3.ZERO
@@ -4389,6 +4397,10 @@ func find_delivery_point() -> Building:
 
 # ----------------- Ñ°µÐ / Ñ°×ÊÔ´ -----------------
 func _find_nearest_resource():
+	# AI 农民的资源目标统一由 WorkerDirector 分配；如果还允许它自己就近找资源，
+	# 远处石矿被判定超时后会立刻改去身边木头，越过 AI 的配额。
+	if has_meta("ai_managed_worker"):
+		return
 	var search_r: float = gather_search_range if gather_search_range > 0.0 else float(vision_range)
 	var bm = _get_bm()
 	if bm:

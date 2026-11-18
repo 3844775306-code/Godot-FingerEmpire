@@ -1,6 +1,9 @@
 class_name HUD
 extends CanvasLayer
 
+const AICommandLogPanelScript = preload("res://scripts/ui/AICommandLogPanel.gd")
+var _ai_command_log_panel = null
+
 # 缓存的节点引用 — 避免每帧 get_tree().get_first_node_in_group()
 var _bm: Node = null
 var _sm: Node = null
@@ -833,6 +836,10 @@ func _input(event):
 				if not event.echo: _on_space_pressed()
 			KEY_L: _toggle_unit_text()
 			KEY_T: _open_research_panel()
+			KEY_Q:
+				if not event.echo and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed:
+					_toggle_ai_command_log()
+					get_viewport().set_input_as_handled()
 
 func _update_research_button(bm) -> void:
 	if _cmd_research_btn == null or not is_instance_valid(_cmd_research_btn):
@@ -1377,6 +1384,7 @@ func _ready():
 
 	# 顶部带统一排布：资源胶囊 / 指令栏 / 小地图 / 科研入口 / 战况栏
 	_layout_top_band()
+	_create_ai_command_log()
 
 	# 移动端：装配触屏界面（桌面端不进入此分支，零改动）
 	_last_portrait = UILayout.is_portrait()
@@ -1387,6 +1395,29 @@ func _ready():
 		add_child(_mobile_hud)
 		_mobile_hud.setup(self)
 		_layout_top_band()
+
+func _create_ai_command_log() -> void:
+	if InputSource.use_mobile_ui():
+		return
+	_ai_command_log_panel = AICommandLogPanelScript.new()
+	add_child(_ai_command_log_panel)
+	_layout_ai_command_log()
+	_ai_command_log_panel.setup(_get_bm())
+
+func _layout_ai_command_log() -> void:
+	if _ai_command_log_panel == null or not is_instance_valid(_ai_command_log_panel):
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var w: float = 500.0
+	_ai_command_log_panel.size = Vector2(w, minf(440.0, vp.y - 220.0))
+	_ai_command_log_panel.position = Vector2(vp.x - w - 24.0, 176.0)
+
+func _toggle_ai_command_log() -> void:
+	if _ai_command_log_panel == null or not is_instance_valid(_ai_command_log_panel):
+		return
+	if not _ai_command_log_panel.visible:
+		_ai_command_log_panel.setup(_get_bm())
+	_ai_command_log_panel.toggle()
 
 # 顶部带重排：所有端共用一条横带，元素之间永远留出 TOP_MARGIN 级别的空隙。
 func _layout_top_band() -> void:
@@ -1411,6 +1442,7 @@ func _layout_top_band() -> void:
 					UILayout.TOP_MARGIN, -UILayout.TOP_MARGIN, UILayout.TOP_MARGIN + mm_rect.size.y)
 	# 战况栏
 	_layout_alert_stack()
+	_layout_ai_command_log()
 
 # 手机端资源胶囊矩形：优先取 MobileHUD 真实控件，取不到按 UILayout 的 place_dp 规则兜底。
 func _mobile_capsule_rect_ui() -> Rect2:

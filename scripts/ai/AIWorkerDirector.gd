@@ -409,6 +409,9 @@ func _sync_roster() -> void:
 		if not _belongs(entity):
 			continue
 		var uid: int = entity.get_instance_id()
+		# 交给 WorkerDirector 管理的农民不再自己“就近找资源”。否则农民放弃远处石矿后
+		# 会立刻被身边的木头吸走，绕过配额重排，看起来就是刚派去石头又马上跑回木头。
+		entity.set_meta("ai_managed_worker", true)
 		seen[uid] = {
 			"unit": entity,
 			"role": _classify(entity, now),
@@ -564,11 +567,29 @@ func _assign_idle(workers: Array) -> void:
 			var weights: Dictionary = _ctx.worker_resource_weights()
 			if weights.is_empty():
 				continue
-			var target = _ctx.find_best_resource_for_worker(w, weights)
+			# 有配额时先补缺口最大的资源，避免空闲农民又一次被最近木头吸走。
+			var target = _pick_quota_resource(w)
+			if target == null:
+				target = _ctx.find_best_resource_for_worker(w, weights)
 			if target != null:
 				w.gather_at(target)
 
-# 资源接近满仓时，不再让农民继续往这个池子里送。
+func _pick_quota_resource(worker) -> WorldResource:
+	if _last_gather_quota.is_empty() or worker == null:
+		return null
+	var current: Dictionary = _gather_target_counts()
+	var best_rk: String = ""
+	var best_gap: float = -1.0
+	for rk in _last_gather_quota:
+		var gap: float = float(_last_gather_quota[rk]) - float(current.get(rk, 0))
+		if gap > best_gap:
+			best_gap = gap
+			best_rk = String(rk)
+	if best_rk == "" or best_gap < 0.5:
+		return null
+	return _ctx.find_best_resource_for_worker(worker, {best_rk: 100})
+
+# 已满仓资源接近满仓时，不再让农民继续往这个池子里送。
 func _reassign_full(workers: Array) -> void:
 	var full_types: Array = []
 	for rk in ["gold", "wood", "stone", "food"]:

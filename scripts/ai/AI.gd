@@ -1349,7 +1349,14 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	_last_produce_reject = ""
 	var _trace_ok: bool = _produce_unit_impl(unit_id)
 	AITraceScript.result(_trace_seq, _trace_ok, _last_produce_reject if not _trace_ok else "", {"unit": unit_id})
+	if _trace_ok:
+		var cfg := EntityDatabase.get_config(unit_id)
+		_log_ai_command("生产", String(cfg.get("name", unit_id)))
 	return _trace_ok
+
+func _log_ai_command(kind: String, label: String) -> void:
+	if battle != null and is_instance_valid(battle) and battle.has_method("log_ai_command"):
+		battle.log_ai_command(my_peer_id, my_team, kind, label)
 
 
 # 区分"资源不够"和"资源够但被升级预算预留"：can_afford 会计入预留，这里只看裸资源。
@@ -1624,6 +1631,13 @@ func _ladder_support_count(pos: Vector3, radius: float) -> int:
 	return count
 
 func build_building(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
+	var ok: bool = _build_building_impl(building_id, pos, facing)
+	if ok:
+		var cfg := EntityDatabase.get_config(building_id)
+		_log_ai_command("建造", String(cfg.get("name", building_id)))
+	return ok
+
+func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
 	# 梯子有独立的贴墙校验与掩护规则，不能套普通建筑流程。
 	if building_id == 8:
 		return build_ladder(pos)
@@ -1756,7 +1770,10 @@ func upgrade_building(building_id: int):
 			var upgrade_cost: Dictionary = entity.get_upgrade_cost()
 			if _research_age_reserve_active() and not _can_pay_with_reserve(upgrade_cost, _research_age_reserve_cost()):
 				continue
-			if entity.perform_upgrade(battle): return
+			if entity.perform_upgrade(battle):
+				var cfg := EntityDatabase.get_config(building_id)
+				_log_ai_command("升级", "%s Lv%d" % [String(cfg.get("name", building_id)), int(entity.upgrade_level) + 1])
+				return
 
 # ═══ 建筑修理（AI 决策）═══
 # 只处理「自己的、非主城、受损且附近没有敌方部队」的建筑：

@@ -29,6 +29,7 @@ const TrainingDataScript = preload("res://scripts/data/TrainingData.gd")
 const TrainingMultiDirectorScript = preload("res://scripts/scenes/TrainingMultiDirector.gd")
 const CampaignDirectorScript = preload("res://scripts/scenes/CampaignDirector.gd")
 const LevelVisualScript = preload("res://scripts/effects/BuildingLevelVisual.gd")
+const DockFoundationScript = preload("res://scripts/effects/DockFoundation.gd")
 var previous_emulate_mouse: bool
 # ==================== 资源 ====================
 var player_resources: Dictionary = {"gold": 100, "wood": 100, "stone": 100 ,"food": 100, "oil": 0}
@@ -143,6 +144,23 @@ var game_over_panel: Control = null
 var game_over_label: Label = null
 var game_over: bool = false
 var winner_team: int = -1
+# AI 指令记录（Q 面板）：只记录已成功下发的生产/建造/升级。
+const AI_COMMAND_LOG_MAX: int = 300
+var ai_command_log: Array = []
+
+func log_ai_command(peer: int, team: int, kind: String, label: String) -> void:
+	ai_command_log.append({
+		"time": float(game_time),
+		"peer": peer,
+		"team": team,
+		"kind": kind,
+		"label": label,
+	})
+	if ai_command_log.size() > AI_COMMAND_LOG_MAX:
+		ai_command_log.pop_front()
+
+func get_ai_command_log() -> Array:
+	return ai_command_log.duplicate()
 # 录像采集器：对局中按固定频率记录实体快照，结束时自动写入 user://replays
 var replay_recorder = null
 var command_recorder = null
@@ -3732,6 +3750,57 @@ func simulation_checksum() -> Dictionary:
 		"text": text,
 	}
 
+# 建筑落地高度。普通建筑仍按中心点贴地；船坞模型宽、又必须贴岸，
+# 只取中心高度会让靠岸一侧陷进坡里，因此采样 footprint 内的陆地取最高点，
+# 再留 2cm 间隙。水面样本跳过，避免把整座船坞按河底高度压下去。
+func _building_ground_y(building_id: int, pos: Vector3, radius: float) -> float:
+	if $Map == null or not $Map.has_method("get_height_at"):
+		return pos.y
+	var g := world_to_grid(pos)
+	var h: float = maxf(float($Map.get_height_at(pos)), get_height_at_grid(g.x, g.y))
+	if building_id != 23:
+		return h
+	var center_h: float = h
+	var sample_radius: int = maxi(1, int(ceil(radius * 0.55)))
+	for ix in range(-2, 3):
+		for iz in range(-2, 3):
+			var nx: int = g.x + ix * sample_radius
+			var ny: int = g.y + iz * sample_radius
+			if nx < 0 or ny < 0 or nx >= RTSConfig.MAP_SIZE or ny >= RTSConfig.MAP_SIZE:
+				continue
+			# 水面样本跳过，避免把船坞按河底高度压下去；只取陆地 footprint 的最高格。
+			if get_terrain_at_grid(nx, ny) != 0:
+				continue
+			h = maxf(h, get_height_at_grid(nx, ny))
+	# 陡岸会被建造校验拒绝；这里再给直接生成的 AI/旧地图兜底，避免抬得过高变成悬空码头。
+	return minf(h, center_h + 0.55) + 0.02
+
+# 船坞选址的“陆地平整度”：只比较 footprint 内的平原格，忽略水格。
+# 普通 _is_terrain_flat 会把岸线水格与陆地的高差算成陡坡，导致所有合法船坞都放不下。
+func _is_dock_ground_flat(pos: Vector3, radius: float) -> bool:
+	if $Map == null or not $Map.has_method("get_height_at_grid"):
+		return true
+	var g := world_to_grid(pos)
+	var check_range: int = maxi(1, int(ceil(radius * 0.65)))
+	var min_h: float = INF
+	var max_h: float = -INF
+	var found := false
+	for dx in range(-check_range, check_range + 1):
+		for dy in range(-check_range, check_range + 1):
+			var nx: int = g.x + dx
+			var ny: int = g.y + dy
+			if nx < 0 or nx >= RTSConfig.MAP_SIZE or ny < 0 or ny >= RTSConfig.MAP_SIZE:
+				continue
+			if get_terrain_at_grid(nx, ny) != 0:
+				continue
+			var h: float = get_height_at_grid(nx, ny)
+			min_h = minf(min_h, h)
+			max_h = maxf(max_h, h)
+			found = true
+	if not found:
+		return false
+	return max_h - min_h <= 0.45
+
 func spawn_entity(config: Dictionary, team: int, pos: Vector3, level: int = 1) -> GameEntity:
 	if not entities or config.is_empty(): return null
 
@@ -3822,6 +3891,8 @@ func spawn_entity(config: Dictionary, team: int, pos: Vector3, level: int = 1) -
 			get_entity_color(entity),
 			entity.build_timer <= 0.0,
 		)
+		if entity.entity_id == 23:
+			DockFoundationScript.attach(entity, entity.body_radius)
 	# 船只模型已通过 ENTITY_MODEL_SCALE 放大，推挤/碰撞半径同步补偿；
 	# 只改 push_radius，不改 body_radius，避免攻击距离等战斗数值一起变化。
 	if entity is Army:
@@ -3840,8 +3911,7 @@ func spawn_entity(config: Dictionary, team: int, pos: Vector3, level: int = 1) -
 
 	# 地面高度修正（炮台跳过——高度由城墙顶面决定）
 	if $Map and entity.entity_id != 64:
-		var h = $Map.get_height_at(pos)
-		entity.global_position.y = h
+		entity.global_position.y = _building_ground_y(entity.entity_id, pos, entity.body_radius)
 
 	# 炮台必须坐在城墙顶上：按最近同队城墙的顶面高度对齐实体 y。
 	# 玩家手动放置和 AI 的 build_building(64, wall_pos) 都走这里，保证两边一致。
@@ -4847,8 +4917,17 @@ func _is_valid_build_position(pos: Vector3, building_id: int = -1, for_team: int
 			for dy in [-1,0,1]:
 				if dx==0 and dy==0: continue
 				if $Map.get_terrain(g.x+dx, g.y+dy) == 2: water_count += 1
-		return water_count >= 3
-		return false
+		if water_count < 3:
+			return false
+		var dock_br: float = float(cfg.get("body_radius", 1.0)) * RTSConfig.get_building_body_scale(23)
+		# 岸边坡太陡时船坞会一半埋进岸里；这里只检查陆地 footprint 的高差。
+		if not _is_dock_ground_flat(pos, dock_br):
+			return false
+		for e in entities.get_children():
+			if e is GameEntity and e.health > 0:
+				if e.global_position.distance_to(pos) < (e.body_radius + dock_br * 0.75):
+					return false
+		return true
 	else:
 		# 炮台(ID=64)：只能放在己方城墙上
 		if bid == 64:

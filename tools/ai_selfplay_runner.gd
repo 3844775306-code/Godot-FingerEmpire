@@ -45,6 +45,9 @@ func _ready() -> void:
 	print("[SELFPLAY] config seeds=%s minutes=%.0f mode=%s diff=%s scale=%.0f immortal=%s prog=%s fast=%s" % [
 		str(_seeds), _minutes, _mode, _diff, _time_scale, str(_immortal), _progression, str(_fast_mode)])
 	print("[SELFPLAY] out=", ProjectSettings.globalize_path(_out_root))
+	# GameManager 在启动下一帧会切主菜单；先让它完成，避免自对弈切到战斗后又被
+	# 主菜单/加载场景抢走 current_scene（表现为启动 1 秒后 scene lost）。
+	await get_tree().create_timer(0.35).timeout
 	for s in _seeds:
 		await _run_seed(int(s))
 	_write_summary()
@@ -140,13 +143,20 @@ func _run_seed(seed_id: int) -> void:
 	_apply_settings(seed_id)
 	_frame_us.clear()
 	_t_start = Time.get_ticks_msec()
-	get_tree().change_scene_to_file(BATTLE_SCENE)
-	while get_tree().current_scene == null or not get_tree().current_scene.has_method("simulation_checksum"):
-		await get_tree().process_frame
-	_battle = get_tree().current_scene
-	await get_tree().create_timer(1.0).timeout
+	# 启动阶段 GameManager/主菜单可能把 current_scene 抢到 LoadingScreen，
+	# 这里最多重试 3 次，等加载界面把 rts_battle 真正安装成当前场景。
+	for _attempt in range(3):
+		get_tree().change_scene_to_file(BATTLE_SCENE)
+		while get_tree().current_scene == null or not get_tree().current_scene.has_method("simulation_checksum"):
+			await get_tree().process_frame
+		_battle = get_tree().current_scene
+		await get_tree().create_timer(1.0).timeout
+		if is_instance_valid(_battle) and get_tree().current_scene == _battle:
+			break
 	if not is_instance_valid(_battle):
-		print("[SELFPLAY] seed=%d scene lost" % seed_id)
+		var cs = get_tree().current_scene
+		print("[SELFPLAY] seed=%d scene lost current=%s state=%s" % [seed_id,
+			(cs.name if cs != null else "<null>"), str(GameManager.current_state)])
 		return
 	var ais: Array = []
 	for c in _battle.get_children():
