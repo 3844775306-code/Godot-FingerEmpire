@@ -73,6 +73,7 @@ func _build_environment() -> void:
 	_camera.fov = 38.0
 	_camera.look_at_from_position(_camera.position, Vector3(0, 1.25, 0), Vector3.UP)
 	add_child(_camera)
+	_camera.current = true
 
 func _build_floor() -> void:
 	var marble := StandardMaterial3D.new()
@@ -127,8 +128,8 @@ func _build_backdrop() -> void:
 
 	# 两根旗杆上的旗帜
 	for i in range(2):
-		var x := -4.8 + i * 9.6
-		_add_model(NORMAL_MODELS["flag"], Vector3(x, 0.1, -1.8), 0.85, PI * 0.5 if i == 0 else -PI * 0.5)
+		var x := -5.7 + i * 11.4
+		_add_model(NORMAL_MODELS["flag"], Vector3(x, 0.1, -1.6), 0.9, PI * 0.5 if i == 0 else -PI * 0.5)
 		var pole := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
 		cyl.top_radius = 0.08
@@ -144,22 +145,24 @@ func _build_backdrop() -> void:
 
 func _build_units() -> void:
 	var positions := [
-		Vector3(-3.7, 0.1, 1.5), Vector3(3.7, 0.1, 1.5),
-		Vector3(-2.7, 0.1, -0.8), Vector3(2.7, 0.1, -0.8),
+		Vector3(-2.3, 0.1, 2.5), Vector3(2.3, 0.1, 2.5),
+		Vector3(-1.4, 0.1, 0.6), Vector3(1.4, 0.1, 0.6),
 	]
 	for i in range(positions.size()):
-		var unit := _add_model(CHARACTERS[i % CHARACTERS.size()], positions[i], 1.05, 0.0)
+		var unit := _add_model(CHARACTERS[i % CHARACTERS.size()], positions[i], 0.9, 0.0)
 		if unit:
-			unit.rotation.y = -0.18 if positions[i].x < 0 else 0.18
+			unit.rotation.y = -0.25 if positions[i].x < 0 else 0.25
 			_units.append(unit)
 			_unit_base_y.append(unit.position.y)
 			_play_idle(unit)
 
 func _build_resources() -> void:
-	_add_model(NORMAL_MODELS["tree"], Vector3(-4.9, 0.0, 3.1), 0.7, 0.0)
-	_add_model(NORMAL_MODELS["tree"], Vector3(4.9, 0.0, 3.2), 0.62, 0.0)
-	_add_model(NORMAL_MODELS["rock"], Vector3(-2.5, 0.05, 3.5), 0.55, 0.8)
-	_add_model(NORMAL_MODELS["rock"], Vector3(2.6, 0.05, 3.4), 0.48, -0.6)
+	_add_model(NORMAL_MODELS["tree"], Vector3(-5.5, 0.0, 2.9), 0.7, 0.0)
+	_add_model(NORMAL_MODELS["tree"], Vector3(5.5, 0.0, 3.0), 0.62, 0.0)
+	_add_model(NORMAL_MODELS["tree"], Vector3(-3.2, 0.0, 3.2), 0.45, 0.0)
+	_add_model(NORMAL_MODELS["rock"], Vector3(-4.8, 0.05, 3.4), 0.55, 0.8)
+	_add_model(NORMAL_MODELS["rock"], Vector3(4.8, 0.05, 3.3), 0.48, -0.6)
+	_add_model(NORMAL_MODELS["rock"], Vector3(3.1, 0.05, 3.4), 0.38, -0.3)
 
 	# 金币堆：用金色小圆柱替代，和资源模型一起形成经济感。
 	var coin_mat := StandardMaterial3D.new()

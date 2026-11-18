@@ -155,6 +155,7 @@ func _spawn_menu_particles() -> void:
 func _build_throne_layout() -> void:
 	var bg = ThroneHallBackground.new()
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.z_index = -10
 	add_child(bg)
 	_add_menu_diorama()
 
@@ -166,6 +167,7 @@ func _build_throne_layout() -> void:
 	frame.add_theme_constant_override("margin_top", 18)
 	frame.add_theme_constant_override("margin_bottom", 18)
 	add_child(frame)
+	frame.z_index = 10
 
 	var layout = VBoxContainer.new()
 	layout.name = "DesktopLayout"
@@ -376,7 +378,8 @@ func _add_menu_diorama() -> void:
 	container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	container.stretch = true
 	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	container.modulate = Color(1.0, 1.0, 1.0, 0.88)
+	container.modulate = Color(1.0, 1.0, 1.0, 1.0)
+	container.z_index = 0
 	add_child(container)
 	move_child(container, 1)
 
@@ -1004,9 +1007,9 @@ func _make_tile_button(icon_text: String, title_text: String, sub_text: String, 
 
 	var primary := kind == "primary"
 	var big_tile := min_size.y >= 200.0
-	var icon_color := UITheme.GOLD_TEXT if primary else UITheme.GOLD
-	var title_color := UITheme.GOLD_TEXT if primary else UITheme.PARCHMENT
-	var sub_color := Color(UITheme.GOLD_TEXT, 0.78) if primary else Color(UITheme.PARCHMENT, 0.72)
+	var icon_color := UITheme.GOLD.lightened(0.24) if primary else UITheme.SAPPHIRE.lightened(0.28)
+	var title_color := UITheme.GOLD.lightened(0.18) if primary else UITheme.PARCHMENT
+	var sub_color := Color(UITheme.PARCHMENT, 0.62)
 
 	var icon = Label.new()
 	icon.text = icon_text
@@ -1110,6 +1113,8 @@ func _make_menu_button(text: String, pos: Vector2, kind: String) -> Button:
 
 # 给主菜单按钮加厚：金属描边、内高光、底部暗边、金色投影与按压反馈。
 func _premiumize_button(btn: Button, kind: String) -> void:
+	_apply_crystal_skin(btn, kind)
+	return
 	var accent := UITheme.GOLD
 	match kind:
 		"book": accent = UITheme.SAPPHIRE
@@ -1177,6 +1182,145 @@ func _premiumize_button(btn: Button, kind: String) -> void:
 	btn.mouse_exited.connect(func():
 		gloss.modulate.a = 0.55
 		rim.modulate = Color.WHITE
+		btn.modulate = Color.WHITE
+	)
+
+# 主菜单专属按钮皮肤：深色水晶底 + 金属双框 + 顶部高光 + 四角铆钉。
+# 取代原先大面积金色/蓝色平涂，让文字对比和层级更清楚。
+func _apply_crystal_skin(btn: Button, kind: String) -> void:
+	var accent := UITheme.GOLD
+	var base := Color(0.035, 0.055, 0.10, 0.96)
+	var hover := Color(0.07, 0.10, 0.17, 0.98)
+	var pressed := Color(0.025, 0.04, 0.075, 0.98)
+	var text_color := UITheme.PARCHMENT
+	match kind:
+		"primary":
+			accent = UITheme.GOLD
+			base = Color(0.045, 0.065, 0.11, 0.97)
+			hover = Color(0.09, 0.12, 0.19, 0.99)
+			pressed = Color(0.03, 0.045, 0.08, 0.99)
+			text_color = UITheme.GOLD.lightened(0.28)
+		"book":
+			accent = UITheme.SAPPHIRE
+			base = Color(0.028, 0.055, 0.11, 0.96)
+			hover = Color(0.05, 0.095, 0.18, 0.99)
+			pressed = Color(0.02, 0.04, 0.085, 0.99)
+			text_color = Color(0.72, 0.86, 1.0)
+		"danger":
+			accent = UITheme.VERMILION
+			base = Color(0.10, 0.035, 0.035, 0.97)
+			hover = Color(0.17, 0.06, 0.055, 0.99)
+			pressed = Color(0.075, 0.025, 0.025, 0.99)
+			text_color = Color(1.0, 0.78, 0.70)
+		"muted":
+			accent = Color(0.66, 0.57, 0.36)
+			base = Color(0.05, 0.06, 0.075, 0.96)
+			hover = Color(0.09, 0.105, 0.13, 0.99)
+			pressed = Color(0.035, 0.045, 0.06, 0.99)
+			text_color = Color(0.86, 0.82, 0.72)
+	for state in ["normal", "hover", "pressed"]:
+		var s := StyleBoxFlat.new()
+		s.bg_color = base if state == "normal" else (hover if state == "hover" else pressed)
+		s.set_corner_radius_all(13)
+		s.border_color = Color(accent, 0.92 if state != "pressed" else 0.70)
+		s.set_border_width_all(2)
+		s.border_width_top = 4
+		s.shadow_color = Color(accent, 0.20 if state != "pressed" else 0.08)
+		s.shadow_size = 14 if state != "pressed" else 4
+		s.shadow_offset = Vector2(0, 7 if state != "pressed" else 2)
+		s.content_margin_top = 9
+		s.content_margin_bottom = 11
+		btn.add_theme_stylebox_override(state, s)
+	btn.add_theme_stylebox_override("disabled", btn.get_theme_stylebox("normal"))
+	btn.add_theme_color_override("font_color", text_color)
+	btn.add_theme_color_override("font_hover_color", Color(1.0, 0.88, 0.52))
+	btn.add_theme_color_override("font_pressed_color", text_color.darkened(0.15))
+	btn.add_theme_color_override("font_disabled_color", Color(UITheme.STONE, 0.7))
+	btn.add_theme_constant_override("outline_size", 3)
+	btn.add_theme_color_override("font_outline_color", Color(0.01, 0.015, 0.035, 0.95))
+	btn.add_theme_constant_override("shadow_offset_x", 2)
+	btn.add_theme_constant_override("shadow_offset_y", 2)
+	btn.add_theme_constant_override("shadow_size", 6)
+	btn.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+
+	var inner := Panel.new()
+	inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	inner.offset_left = 5
+	inner.offset_top = 5
+	inner.offset_right = -5
+	inner.offset_bottom = -5
+	var inner_style := StyleBoxFlat.new()
+	inner_style.bg_color = Color(0, 0, 0, 0)
+	inner_style.border_color = Color(accent.lightened(0.38), 0.36)
+	inner_style.set_border_width_all(1)
+	inner_style.set_corner_radius_all(10)
+	inner.add_theme_stylebox_override("panel", inner_style)
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(inner)
+
+	var top_line := ColorRect.new()
+	top_line.color = Color(accent.lightened(0.35), 0.80)
+	top_line.anchor_right = 1.0
+	top_line.offset_left = 12
+	top_line.offset_top = 3
+	top_line.offset_right = -12
+	top_line.offset_bottom = 5
+	top_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(top_line)
+
+	var gloss := ColorRect.new()
+	gloss.color = Color(1, 1, 1, 0.08)
+	gloss.anchor_right = 1.0
+	gloss.anchor_bottom = 0.34
+	gloss.offset_left = 10
+	gloss.offset_top = 6
+	gloss.offset_right = -10
+	gloss.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gloss.modulate.a = 0.55
+	btn.add_child(gloss)
+
+	var shade := ColorRect.new()
+	shade.color = Color(0.0, 0.005, 0.02, 0.34)
+	shade.anchor_top = 0.80
+	shade.anchor_right = 1.0
+	shade.anchor_bottom = 1.0
+	shade.offset_left = 10
+	shade.offset_right = -10
+	shade.offset_bottom = -6
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(shade)
+
+	for corner in [Vector2(9, 7), Vector2(-9, 7), Vector2(9, -7), Vector2(-9, -7)]:
+		var rivet := Label.new()
+		rivet.text = "◆"
+		rivet.add_theme_font_size_override("font_size", 12)
+		rivet.add_theme_color_override("font_color", Color(accent.lightened(0.45), 0.85))
+		if corner.x > 0:
+			rivet.anchor_left = 0.0
+			rivet.anchor_right = 0.0
+			rivet.offset_left = 9
+		else:
+			rivet.anchor_left = 1.0
+			rivet.anchor_right = 1.0
+			rivet.offset_left = -21
+		if corner.y > 0:
+			rivet.offset_top = 7
+		else:
+			rivet.anchor_top = 1.0
+			rivet.anchor_bottom = 1.0
+			rivet.offset_top = -23
+		rivet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(rivet)
+
+	btn.button_down.connect(func(): btn.modulate = Color(0.80, 0.82, 0.88))
+	btn.button_up.connect(func(): btn.modulate = Color.WHITE)
+	btn.mouse_entered.connect(func():
+		gloss.modulate.a = 1.0
+		inner.modulate = Color(1.15, 1.08, 0.90)
+	)
+	btn.mouse_exited.connect(func():
+		gloss.modulate.a = 0.55
+		inner.modulate = Color.WHITE
 		btn.modulate = Color.WHITE
 	)
 
