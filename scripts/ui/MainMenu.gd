@@ -348,9 +348,9 @@ func _build_conquest_layout() -> void:
 
 	# 底部操作提示：压在地图下缘，不抢主视觉。
 	var tips = Label.new()
-	tips.text = "🖱️ 左键选择/框选 · 右键建造 · Ctrl+中键旋转 · 滚轮缩放    |    ⌨️ A+左键攻击 · M+左键移动 · Ctrl+1~9 编队"
+	tips.text = "🖱️ 左键选择/框选 · 右键建造 · 滚轮缩放"
 	tips.anchor_left = 0.02
-	tips.anchor_right = 0.74
+	tips.anchor_right = 0.26
 	tips.anchor_top = 1.0
 	tips.anchor_bottom = 1.0
 	tips.offset_top = -24
