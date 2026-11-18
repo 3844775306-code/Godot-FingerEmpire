@@ -9,6 +9,7 @@ const GuidePanel = preload("res://scripts/ui/GuidePanel.gd")
 const TechOverviewPanel = preload("res://scripts/ui/TechOverviewPanel.gd")
 const UpdateConfig = preload("res://scripts/core/UpdateConfig.gd")
 const UpdateChecker = preload("res://scripts/core/UpdateChecker.gd")
+const HERO_BG = preload("res://map_previews/loading_battle.png")
 
 var nation_select: OptionButton
 var _nation_detail: Label = null
@@ -27,6 +28,7 @@ var _title_label: Label = null
 var _intro_items: Array[Control] = []
 var _menu_glow_a: ColorRect = null
 var _menu_glow_b: ColorRect = null
+var _menu_hero: TextureRect = null
 
 # 主菜单场景没有战斗内的 TouchGestureRouter：触摸拖动直接驱动 ScrollContainer 滚动
 # （手机点击仍由引擎模拟鼠标完成，这里只管滑动）。
@@ -75,6 +77,12 @@ func _ready():
 
 # Clash Royale 风格的开场：标题从略小弹入，卡片依次浮现，背景双色光晕缓慢呼吸。
 func _play_menu_intro() -> void:
+	if _menu_hero:
+		_menu_hero.pivot_offset = _menu_hero.size * 0.5
+		_menu_hero.scale = Vector2(1.06, 1.06)
+		var hero_tween := create_tween()
+		hero_tween.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		hero_tween.tween_property(_menu_hero, "scale", Vector2.ONE, 9.0)
 	if _menu_glow_a:
 		var glow := create_tween().set_loops()
 		glow.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
@@ -110,19 +118,78 @@ func _play_menu_intro() -> void:
 		tw.tween_property(item, "modulate:a", 1.0, 0.28).set_delay(0.16 + i * 0.045)
 		tw.tween_property(item, "scale", Vector2.ONE, 0.34
 			).set_delay(0.16 + i * 0.045).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_spawn_menu_particles()
+
+# 飘浮的金色/蓝色小菱形，给静态大厅一点空气感。
+func _spawn_menu_particles() -> void:
+	var layer := Control.new()
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(layer)
+	move_child(layer, mini(3, get_child_count() - 1))
+	for i in range(18):
+		var dust := ColorRect.new()
+		var s := randf_range(3.0, 8.0)
+		dust.color = Color(1.0, 0.78, 0.32, randf_range(0.16, 0.34)) if i % 3 != 0 \
+			else Color(0.45, 0.72, 1.0, 0.22)
+		dust.position = Vector2(randf() * size.x, size.y + randf() * 160.0)
+		dust.size = Vector2(s, s)
+		dust.rotation = PI * 0.25
+		dust.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.add_child(dust)
+		var drift := create_tween().set_loops()
+		drift.tween_property(dust, "position:y", -40.0, randf_range(9.0, 18.0)
+			).set_delay(randf_range(0.0, 6.0)).set_trans(Tween.TRANS_SINE)
+		drift.parallel().tween_property(dust, "modulate:a", 0.0, randf_range(9.0, 18.0)
+			).set_delay(randf_range(0.0, 6.0))
+		drift.parallel().tween_property(dust, "position:x", dust.position.x + randf_range(-60.0, 60.0),
+			randf_range(9.0, 18.0)).set_delay(randf_range(0.0, 6.0))
 
 # ==================== 桌面版：整屏卡片式布局 ====================
 func _build_desktop_layout() -> void:
-	# 深皇家蓝底 + 金/蓝两团缓慢呼吸的光晕，接近 Clash Royale 大厅的舞台感。
+	# 全屏战役原画 + 皇家蓝金叠色：让大厅先有“史诗战场”的第一眼冲击。
+	_menu_hero = TextureRect.new()
+	_menu_hero.texture = HERO_BG
+	_menu_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_menu_hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_menu_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_menu_hero.modulate = Color(0.62, 0.72, 0.92, 1.0)
+	_menu_hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_menu_hero)
+	move_child(_menu_hero, 0)
+
 	var bg = ColorRect.new()
-	bg.color = Color(0.045, 0.062, 0.12)
+	bg.color = Color(0.035, 0.055, 0.13, 0.62)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
-	move_child(bg, 0)
+
+	# 顶部/底部压暗，保证标题与按钮始终清晰。
+	var shade_top = ColorRect.new()
+	shade_top.color = Color(0.02, 0.025, 0.07, 0.78)
+	shade_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	shade_top.offset_bottom = 300
+	shade_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade_top)
+	var shade_bottom = ColorRect.new()
+	shade_bottom.color = Color(0.02, 0.025, 0.07, 0.82)
+	shade_bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	shade_bottom.offset_top = -260
+	shade_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade_bottom)
+
+	# 从大厅顶部斜射的金色光柱。
+	for i in range(3):
+		var ray = ColorRect.new()
+		ray.color = Color(0.95, 0.72, 0.24, 0.055 - i * 0.012)
+		ray.position = Vector2(size.x * 0.5 - 220 + i * 210, -160)
+		ray.size = Vector2(90 + i * 26, size.y * 0.95)
+		ray.rotation = -0.32 + i * 0.32
+		ray.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(ray)
 
 	_menu_glow_a = ColorRect.new()
-	_menu_glow_a.color = Color(0.10, 0.28, 0.62, 0.18)
+	_menu_glow_a.color = Color(0.10, 0.28, 0.62, 0.16)
 	_menu_glow_a.position = Vector2(-260, -220)
 	_menu_glow_a.size = Vector2(1200, 900)
 	_menu_glow_a.rotation = -0.22
@@ -136,15 +203,42 @@ func _build_desktop_layout() -> void:
 	_menu_glow_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_menu_glow_b)
 
+	# 巨大的低透明度皇冠徽记，作为顶部视觉锚点。
+	var crest = Label.new()
+	crest.text = "⚜"
+	crest.position = Vector2(size.x * 0.5 - 210, -34)
+	crest.size = Vector2(420, 360)
+	crest.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	crest.add_theme_font_size_override("font_size", 300)
+	crest.add_theme_color_override("font_color", Color(UITheme.GOLD, 0.10))
+	crest.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(crest)
+
+	# 内层金边皇家画框。
+	var deco = Panel.new()
+	deco.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	deco.offset_left = 14
+	deco.offset_top = 14
+	deco.offset_right = -14
+	deco.offset_bottom = -14
+	var deco_style := StyleBoxFlat.new()
+	deco_style.bg_color = Color(0.02, 0.03, 0.08, 0.22)
+	deco_style.border_color = Color(UITheme.GOLD, 0.28)
+	deco_style.set_border_width_all(2)
+	deco_style.set_corner_radius_all(18)
+	deco.add_theme_stylebox_override("panel", deco_style)
+	deco.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(deco)
+
 	# 顶部皇庭金饰横条
 	var top_bar = ColorRect.new()
 	top_bar.color = Color(UITheme.GOLD)
 	top_bar.position = Vector2(0, 0)
-	top_bar.size = Vector2(size.x, 6)
+	top_bar.size = Vector2(size.x, 5)
 	add_child(top_bar)
 	var top_bar2 = ColorRect.new()
 	top_bar2.color = Color(UITheme.GOLD, 0.35)
-	top_bar2.position = Vector2(0, 6)
+	top_bar2.position = Vector2(0, 5)
 	top_bar2.size = Vector2(size.x, 3)
 	add_child(top_bar2)
 
@@ -166,7 +260,7 @@ func _build_desktop_layout() -> void:
 	# ---------- 顶部标题栏 ----------
 	var header = HBoxContainer.new()
 	header.name = "Header"
-	header.custom_minimum_size = Vector2(0, 132)
+	header.custom_minimum_size = Vector2(0, 178)
 	header.add_theme_constant_override("separation", 18)
 	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	layout.add_child(header)
@@ -177,27 +271,41 @@ func _build_desktop_layout() -> void:
 	title_box.add_theme_constant_override("separation", 2)
 	header.add_child(title_box)
 
+	var ribbon = Label.new()
+	ribbon.text = "⚔  王 座 大 厅  ·  第 一 赛 季  ⚔"
+	ribbon.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_label(ribbon, 18, Color(UITheme.GOLD, 0.82))
+	title_box.add_child(ribbon)
+
 	var title = Label.new()
 	title.text = "👑 指尖帝国"
 	_title_label = title
-	title.add_theme_font_size_override("font_size", 68)
-	title.add_theme_color_override("font_color", UITheme.GOLD.lightened(0.15))
-	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	title.add_theme_constant_override("shadow_offset_x", 3)
-	title.add_theme_constant_override("shadow_offset_y", 3)
-	title.add_theme_constant_override("shadow_size", 10)
+	title.add_theme_font_size_override("font_size", 94)
+	title.add_theme_color_override("font_color", UITheme.GOLD.lightened(0.2))
+	title.add_theme_color_override("font_outline_color", Color(0.20, 0.10, 0.02, 0.95))
+	title.add_theme_constant_override("outline_size", 7)
+	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.95))
+	title.add_theme_constant_override("shadow_offset_x", 4)
+	title.add_theme_constant_override("shadow_offset_y", 4)
+	title.add_theme_constant_override("shadow_size", 18)
 	title_box.add_child(title)
 
 	var subtitle = Label.new()
 	subtitle.text = "FINGER EMPIRE  ·  即时战略  ·  帝国纷争"
-	UITheme.apply_label(subtitle, 24, UITheme.PARCHMENT)
+	UITheme.apply_label(subtitle, 27, Color(UITheme.PARCHMENT, 0.92))
 	title_box.add_child(subtitle)
 
 	var gold_line = ColorRect.new()
-	gold_line.color = Color(UITheme.GOLD, 0.65)
-	gold_line.custom_minimum_size = Vector2(560, 3)
-	gold_line.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	gold_line.color = Color(UITheme.GOLD, 0.72)
+	gold_line.custom_minimum_size = Vector2(760, 3)
+	gold_line.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	title_box.add_child(gold_line)
+
+	var diamonds = Label.new()
+	diamonds.text = "◆   ◆   ◆"
+	diamonds.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	UITheme.apply_label(diamonds, 15, Color(UITheme.GOLD, 0.85))
+	title_box.add_child(diamonds)
 
 	var header_right = VBoxContainer.new()
 	header_right.name = "HeaderRight"
@@ -356,6 +464,32 @@ func _make_tile_button(icon_text: String, title_text: String, sub_text: String, 
 	content.add_theme_constant_override("margin_top", 10)
 	content.add_theme_constant_override("margin_bottom", 10)
 	btn.add_child(content)
+
+	# 卡面顶部高光与四角金饰，接近皇室战争卡牌的厚涂质感。
+	var gloss = ColorRect.new()
+	gloss.color = Color(1, 1, 1, 0.055)
+	gloss.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	gloss.offset_bottom = 10
+	gloss.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(gloss)
+	var corner_a = Label.new()
+	corner_a.text = "◆"
+	corner_a.position = Vector2(10, 6)
+	corner_a.add_theme_font_size_override("font_size", 20)
+	corner_a.add_theme_color_override("font_color", Color(UITheme.GOLD, 0.42))
+	corner_a.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(corner_a)
+	var corner_b = Label.new()
+	corner_b.text = "◆"
+	corner_b.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	corner_b.offset_left = -34
+	corner_b.offset_top = -34
+	corner_b.offset_right = -10
+	corner_b.offset_bottom = -8
+	corner_b.add_theme_font_size_override("font_size", 20)
+	corner_b.add_theme_color_override("font_color", Color(UITheme.GOLD, 0.42))
+	corner_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(corner_b)
 
 	var vb = VBoxContainer.new()
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -883,8 +1017,17 @@ func _on_quit_pressed():
 # 结构：标题 + 可滚动竖排配置区（国家/AI 难度/模式/地图/快速模式/按钮）。
 
 func _build_mobile_layout() -> void:
+	var mobile_hero := TextureRect.new()
+	mobile_hero.texture = HERO_BG
+	mobile_hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mobile_hero.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mobile_hero.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	mobile_hero.modulate = Color(0.55, 0.66, 0.88, 1.0)
+	mobile_hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(mobile_hero)
+
 	var bg := ColorRect.new()
-	bg.color = Color(0.045, 0.062, 0.12)
+	bg.color = Color(0.035, 0.055, 0.13, 0.72)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
@@ -902,8 +1045,10 @@ func _build_mobile_layout() -> void:
 	title.offset_top = UILayout.dp(6.0)
 	title.offset_bottom = UILayout.dp(28.0)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", UILayout.font_dp(15.0))
+	title.add_theme_font_size_override("font_size", UILayout.font_dp(18.0))
 	title.add_theme_color_override("font_color", UITheme.GOLD.lightened(0.15))
+	title.add_theme_color_override("font_outline_color", Color(0.18, 0.09, 0.02, 0.95))
+	title.add_theme_constant_override("outline_size", 4)
 	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
 	title.add_theme_constant_override("shadow_offset_x", 3)
 	title.add_theme_constant_override("shadow_offset_y", 3)
