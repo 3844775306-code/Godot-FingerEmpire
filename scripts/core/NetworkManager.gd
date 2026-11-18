@@ -13,6 +13,7 @@ var lobby_seats: Dictionary = {
 	LOBBY_TEAM_RED: [LOBBY_AI_SEAT],
 	LOBBY_TEAM_BLUE: [1],
 }
+var lobby_seats_synced: bool = false
 signal lobby_seats_changed()
 enum Mode { NONE, SERVER, CLIENT }
 var mode: int = Mode.NONE
@@ -69,6 +70,7 @@ func _reset_lobby_seats() -> void:
 		LOBBY_TEAM_RED: [LOBBY_AI_SEAT],
 		LOBBY_TEAM_BLUE: [1],
 	}
+	lobby_seats_synced = true
 	_sync_lobby_ai_counts()
 	lobby_seats_changed.emit()
 
@@ -410,6 +412,7 @@ func start_steam_server():
 
 func start_client_steam(host_steam_id: int = 0):
 	use_steam = true
+	lobby_seats_synced = false
 	var impl = SteamManager.get_implementation_info()
 	print("[Steam] P2P client connecting to host: ", host_steam_id)
 	print("[Steam] Using: ", impl)
@@ -510,6 +513,7 @@ func start_ws_server(enable_upnp: bool = true) -> bool:
 
 func start_ws_client(url: String = "ws://127.0.0.1:8080"):
 	use_websocket = true
+	lobby_seats_synced = false
 	if url.strip_edges() == "":
 		emit_signal("connection_failed", "请填写 WebSocket 服务器地址")
 		return
@@ -568,6 +572,7 @@ func _upnp_setup():
 	emit_signal("upnp_ready", _public_ip)
 
 func start_client(address: String = "127.0.0.1"):
+	lobby_seats_synced = false
 	if OS.has_feature("web"):
 		emit_signal("connection_failed", "Web 版不支持 ENet，请选择 WebSocket")
 		return
@@ -1018,6 +1023,7 @@ func _client_sync_lobby_seats(seats: Dictionary):
 	if mode != Mode.CLIENT:
 		return
 	lobby_seats = seats.duplicate(true)
+	lobby_seats_synced = true
 	_sync_lobby_ai_counts()
 	refresh_mode_from_lobby()
 	lobby_seats_changed.emit()

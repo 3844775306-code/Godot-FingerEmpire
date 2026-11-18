@@ -444,6 +444,8 @@ func _lobby_room_joined() -> bool:
 		return true
 	if NetworkManager.mode != NetworkManager.Mode.CLIENT:
 		return false
+	if not NetworkManager.lobby_seats_synced:
+		return false
 	if _room_joined:
 		return true
 	var mp = NetworkManager.multiplayer.multiplayer_peer
