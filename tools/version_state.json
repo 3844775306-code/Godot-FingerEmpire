@@ -2,7 +2,7 @@
     "major":  4,
     "minor":  2,
     "patch":  2,
-    "pending":  6,
-    "last_bump_commit":  "302b0bbb112d100c4fa62e20c4a69ef6a05450f0",
-    "last_bump_date":  "2026-11-18"
+    "pending":  8,
+    "last_bump_commit":  "3726bb48d1d4e798a00ae86cdb6829e427a3a3c6",
+    "last_bump_date":  "2026-11-19"
 }
