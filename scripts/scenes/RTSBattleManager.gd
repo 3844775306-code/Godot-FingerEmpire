@@ -6828,20 +6828,25 @@ func _qm_assign_idle(owner_id: int, team: int, peasants: Array) -> void:
 func _qm_desired_counts(total: int, res: Dictionary, lim: Dictionary) -> Dictionary:
 	# 与 AI 的分配思路一致：先看各资源当前填充率，再乘经济权重；
 	# 越接近满仓的资源分到的农民越少，缺口大的资源优先补人。
-	var target_total: int = maxi(total, QUARTERMASTER_PEASANT_TARGET)
+	# 目标总数用“当前实际农民数”，修掉原来不足 15 人时仍按 15 人算、
+	# 导致重分配长期认为某些资源严重缺人的问题。
+	var target_total: int = maxi(total, 1)
 	var weights: Dictionary
 	if total < 8:
-		weights = {"food": 5.0, "wood": 1.6, "gold": 0.6, "stone": 0.8}
+		weights = {"food": 5.0, "wood": 1.6, "gold": 0.8, "stone": 0.9}
 	else:
 		weights = {"food": 1.5, "wood": 3.0, "gold": 1.0, "stone": 2.0}
+	if float(lim.get("oil", 0.0)) > 0.0:
+		weights["oil"] = 0.3 if total < 8 else 0.45
 	var scored := {}
 	var total_score := 0.0
 	for rt in weights.keys():
 		var cap: float = maxf(float(lim.get(rt, 1)), 1.0)
 		var pct: float = float(res.get(rt, 0)) / cap
+		# 满仓资源不再派人；90% 以下按缺口给分，避免军需官围着满仓资源空转。
 		var scarcity := 0.0
-		if pct < 0.9:
-			scarcity = maxf(0.05, 1.0 - pct)
+		if pct < 0.98:
+			scarcity = maxf(0.03, 1.0 - pct)
 		scored[rt] = scarcity * float(weights[rt])
 		total_score += float(scored[rt])
 	var out := {}
@@ -6910,30 +6915,40 @@ func _qm_rebalance_workers(owner_id: int, team: int, peasants: Array) -> void:
 			counts[rt] = int(counts[rt]) + 1
 		if _qm_managed_type(u) != "" and managed.has(rt):
 			managed[rt] = int(managed[rt]) + 1
-	var from_rt := ""
-	var from_surplus := 0.0
-	var to_rt := ""
-	var to_deficit := 0.0
-	for rt in desired.keys():
-		var gap: float = float(desired[rt]) - float(counts.get(rt, 0))
-		if gap < -1.0 and -gap > from_surplus and int(managed.get(rt, 0)) > 0:
-			from_surplus = -gap
-			from_rt = rt
-		elif gap > 1.0 and gap > to_deficit:
-			to_deficit = gap
-			to_rt = rt
-	if from_rt == "" or to_rt == "":
-		return
 	# 只重分配军需官自己派出去的农民；玩家手动安排的农民不动。
-	for u in peasants:
-		if _qm_managed_type(u) != from_rt:
-			continue
-		var node = get_nearest_resource(u.global_position, 110.0, [to_rt])
-		if node == null:
-			return
-		u.gather_at(node)
-		_qm_mark_managed(u, to_rt)
-		return
+	# 每次重分配最多挪 3 人，避免缺口大时要等好几个 8 秒周期。
+	for _move in range(3):
+		var from_rt := ""
+		var from_surplus := 0.0
+		var to_rt := ""
+		var to_deficit := 0.0
+		for rt in desired.keys():
+			var gap: float = float(desired[rt]) - float(counts.get(rt, 0))
+			if gap <= -2.0 and -gap > from_surplus and int(managed.get(rt, 0)) > 0:
+				from_surplus = -gap
+				from_rt = rt
+			elif gap >= 2.0 and gap > to_deficit:
+				to_deficit = gap
+				to_rt = rt
+		if from_rt == "" or to_rt == "":
+			break
+		var moved := false
+		for u in peasants:
+			if _qm_managed_type(u) != from_rt:
+				continue
+			var node = get_nearest_resource(u.global_position, 130.0, [to_rt])
+			if node == null:
+				continue
+			u.gather_at(node)
+			_qm_mark_managed(u, to_rt)
+			counts[from_rt] = int(counts.get(from_rt, 0)) - 1
+			counts[to_rt] = int(counts.get(to_rt, 0)) + 1
+			managed[from_rt] = int(managed.get(from_rt, 0)) - 1
+			managed[to_rt] = int(managed.get(to_rt, 0)) + 1
+			moved = true
+			break
+		if not moved:
+			break
 
 func _qm_castle(owner_id: int, team: int):
 	for b in _buildings:

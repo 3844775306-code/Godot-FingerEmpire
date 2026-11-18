@@ -95,7 +95,7 @@ var _quick_drag_start_y: float = 0.0
 var _quick_drag_moved: bool = false
 var _quick_panel_w: float = 860.0
 var _quick_panel_h: float = 76.0
-const QUICK_HANDLE_H: float = 18.0
+const QUICK_HANDLE_H: float = 22.0
 const QUICK_DOUBLE_MS: int = 360
 const QUICK_REFRESH_INTERVAL: float = 0.4
 # 全局指令底板：6 个按钮 2 行 × 3 列
@@ -1071,10 +1071,13 @@ func _create_quick_select_panel() -> void:
 	_quick_panel.z_index = 20
 	_quick_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	var st := StyleBoxFlat.new()
-	st.bg_color = Color(UITheme.INK, 0.62)
-	st.border_color = Color(UITheme.GOLD, 0.24)
-	st.set_border_width_all(1)
-	st.set_corner_radius_all(8)
+	st.bg_color = Color(UITheme.INK, 0.80)
+	st.border_color = Color(UITheme.GOLD, 0.48)
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(10)
+	st.shadow_color = Color(0, 0, 0, 0.45)
+	st.shadow_size = 8
+	st.shadow_offset = Vector2(0, 4)
 	_quick_panel.add_theme_stylebox_override("panel", st)
 	add_child(_quick_panel)
 
@@ -1092,8 +1095,8 @@ func _create_quick_select_panel() -> void:
 	_quick_handle.flat = true
 	_quick_handle.focus_mode = Control.FOCUS_NONE
 	_quick_handle.custom_minimum_size = Vector2(0, QUICK_HANDLE_H)
-	_quick_handle.add_theme_font_size_override("font_size", UITheme.FONT_XS)
-	_quick_handle.add_theme_color_override("font_color", Color(UITheme.PARCHMENT, 0.85))
+	_quick_handle.add_theme_font_size_override("font_size", 14 if not InputSource.use_mobile_ui() else UILayout.font_dp(10.0))
+	_quick_handle.add_theme_color_override("font_color", Color(UITheme.PARCHMENT, 0.92))
 	_quick_handle.text = "▼ 军队速选 · 下滑收起"
 	_quick_handle.tooltip_text = "单击收起/展开；按住向下拖动收起"
 	_quick_handle.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -1104,14 +1107,14 @@ func _create_quick_select_panel() -> void:
 	_quick_scroll.name = "QuickSelectScroll"
 	_quick_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_quick_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_quick_scroll.custom_minimum_size = Vector2(0, 46)
+	_quick_scroll.custom_minimum_size = Vector2(0, 64)
 	_quick_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_quick_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	outer.add_child(_quick_scroll)
 
 	_quick_row = HBoxContainer.new()
 	_quick_row.name = "QuickSelectRow"
-	_quick_row.add_theme_constant_override("separation", 5)
+	_quick_row.add_theme_constant_override("separation", 8)
 	_quick_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_quick_scroll.add_child(_quick_row)
 	_quick_panel.visible = false
@@ -1124,15 +1127,15 @@ func _clear_quick_buttons() -> void:
 
 func _rebuild_quick_buttons(types: Array) -> void:
 	_clear_quick_buttons()
-	var icon_px: float = UILayout.dp(24.0) if InputSource.use_mobile_ui() else 30.0
-	var btn_h: float = UILayout.dp(38.0) if InputSource.use_mobile_ui() else 46.0
+	var icon_px: float = UILayout.dp(30.0) if InputSource.use_mobile_ui() else 40.0
+	var btn_h: float = UILayout.dp(50.0) if InputSource.use_mobile_ui() else 72.0
 	for uid in types:
 		var cfg: Dictionary = EntityDatabase.get_config(int(uid))
 		if cfg.is_empty():
 			continue
 		var b := Button.new()
 		b.name = "QuickUnit_%d" % int(uid)
-		b.custom_minimum_size = Vector2(UILayout.dp(96.0) if InputSource.use_mobile_ui() else 118.0, btn_h)
+		b.custom_minimum_size = Vector2(UILayout.dp(112.0) if InputSource.use_mobile_ui() else 148.0, btn_h)
 		b.tooltip_text = "单击：选中屏幕内全部%s；双击：选中全部%s" % [cfg.get("name", "军队"), cfg.get("name", "军队")]
 		UITheme.apply_button(b, UITheme.FONT_SM)
 		var hb := HBoxContainer.new()
@@ -1160,12 +1163,12 @@ func _rebuild_quick_buttons(types: Array) -> void:
 		name_label.text = str(cfg.get("name", "军队"))
 		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		name_label.clip_text = true
-		name_label.add_theme_font_size_override("font_size", UITheme.FONT_XS if not InputSource.use_mobile_ui() else UILayout.font_dp(10.0))
+		name_label.add_theme_font_size_override("font_size", 16 if not InputSource.use_mobile_ui() else UILayout.font_dp(11.0))
 		name_label.add_theme_color_override("font_color", UITheme.PARCHMENT)
 		var count_label := Label.new()
 		count_label.text = "0/0"
 		count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		count_label.add_theme_font_size_override("font_size", UITheme.FONT_XS if not InputSource.use_mobile_ui() else UILayout.font_dp(10.0))
+		count_label.add_theme_font_size_override("font_size", 15 if not InputSource.use_mobile_ui() else UILayout.font_dp(10.0))
 		count_label.add_theme_color_override("font_color", UITheme.GOLD)
 		texts.add_child(name_label)
 		texts.add_child(count_label)
@@ -1229,8 +1232,8 @@ func _layout_quick_panel() -> void:
 	var vp: Vector2 = get_viewport().get_visible_rect().size
 	var insets: Vector4 = UILayout.safe_insets()
 	var mobile: bool = InputSource.use_mobile_ui()
-	_quick_panel_h = QUICK_HANDLE_H + (UILayout.dp(38.0) if mobile else 46.0) + 14.0
-	_quick_panel_w = clampf(vp.x * (0.86 if mobile else 0.76), 300.0, 980.0)
+	_quick_panel_h = QUICK_HANDLE_H + (UILayout.dp(50.0) if mobile else 72.0) + 16.0
+	_quick_panel_w = clampf(vp.x * (0.92 if mobile else 0.82), 340.0, 1420.0)
 	_quick_panel_w = minf(_quick_panel_w, vp.x - insets.x - insets.z - 16.0)
 	var bottom: float = vp.y - insets.w - 8.0
 	if mobile:
