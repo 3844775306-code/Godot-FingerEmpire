@@ -23,29 +23,19 @@ func setup(map_size: int) -> void:
 		var sea_jitter := _rand01(i * 157 + 29)
 		var sea_dir := Vector2(cos(sea_ang), sin(sea_ang))
 		var sea_edge: float = half / maxf(maxf(absf(sea_dir.x), absf(sea_dir.y)), 0.001)
-		var sea_radius: float = sea_edge + 2.0 + sea_jitter * 16.0
+		var sea_radius: float = sea_edge + 1.0 + sea_jitter * 12.0
 		var sea_center := Vector3(sea_dir.x * sea_radius, -2.5 + sea_jitter * 3.0, sea_dir.y * sea_radius)
-		_add_cluster(transforms, sea_center, 9 + int(_rand01(i * 19 + 11) * 5.0), 1.8 + sea_jitter * 1.5)
-	# 飘在地图边缘上方的云：允许少量云团压进地图边界内侧，
-	# 从基地附近看过去才有“云从战场边缘飘过”的感觉。
-	for i in range(48):
-		var over_ang: float = TAU * float(i) / 48.0
-		var over_jitter := _rand01(i * 211 + 37)
-		var over_dir := Vector2(cos(over_ang), sin(over_ang))
-		var over_edge: float = half / maxf(maxf(absf(over_dir.x), absf(over_dir.y)), 0.001)
-		var over_radius: float = over_edge - 2.0 - over_jitter * 9.0
-		var over_center := Vector3(over_dir.x * over_radius, 8.0 + over_jitter * 6.0, over_dir.y * over_radius)
-		_add_cluster(transforms, over_center, 5 + int(_rand01(i * 23 + 13) * 4.0), 2.2 + over_jitter * 1.8)
+		_add_cluster(transforms, sea_center, 9 + int(_rand01(i * 19 + 11) * 5.0), 2.0 + sea_jitter * 1.6)
 	# 低云：地图外侧一圈，云顶大约与地面同高，遮住地图边缘外的空背景。
 	for i in range(LOW_CLUSTERS):
 		var ang: float = TAU * float(i) / float(LOW_CLUSTERS)
 		var jitter := _rand01(i * 131 + 7)
 		var dir := Vector2(cos(ang), sin(ang))
 		var edge_radius: float = half / maxf(maxf(absf(dir.x), absf(dir.y)), 0.001)
-		var radius: float = edge_radius + 2.0 + jitter * 14.0
+		var radius: float = edge_radius + 0.5 + jitter * 8.0
 		# 按方形地图边界向外扩，而不是按圆形半径；否则四个角的云会落在地图内部。
-		var center := Vector3(dir.x * radius, 3.0 + jitter * 4.5, dir.y * radius)
-		_add_cluster(transforms, center, 10 + int(_rand01(i * 17 + 3) * 6.0), 1.9 + jitter * 1.4)
+		var center := Vector3(dir.x * radius, 1.0 + jitter * 3.5, dir.y * radius)
+		_add_cluster(transforms, center, 9 + int(_rand01(i * 17 + 3) * 5.0), 2.4 + jitter * 1.8)
 	# 高云：更远、更大，形成地平线附近的云墙。
 	for i in range(HIGH_CLUSTERS):
 		var ang: float = TAU * float(i) / float(HIGH_CLUSTERS) + 0.07
