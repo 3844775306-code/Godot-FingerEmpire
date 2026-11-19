@@ -2940,8 +2940,8 @@ func _create_visual_and_texture():
 			surface_tool.add_index(i10); surface_tool.add_index(i11); surface_tool.add_index(i01)
 	surface_tool.commit(mesh)
 
-	# 第二层：四周裙边，把地形往下拉一段，侧面看不再是一张纸
-	_build_terrain_skirt(mesh, n, half, step)
+	# 3D 云海主题下不再生成地形侧裙：地图边缘直接接云层，
+	# 避免相机在地图边缘看到一圈灰色陡壁。
 
 	# 底图逐像素画一次（草地点彩就在这里生成），之后迷雾阶段只做整块拷贝
 	_build_terrain_images()
@@ -3129,26 +3129,16 @@ func _apply_battle_environment() -> void:
 	var pal: Dictionary = map_preset.get("palette", {})
 	var plain := _pal_color(pal, "plain_low", Color(0.14, 0.30, 0.15))
 	var env: Environment = we.environment.duplicate()
-	env.background_mode = Environment.BG_SKY
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.25, 0.47, 0.74)
-	sky_mat.sky_horizon_color = Color(0.86, 0.78, 0.64).lerp(plain.lightened(0.35), 0.10)
-	sky_mat.sky_curve = 0.16
-	sky_mat.ground_bottom_color = Color(0.72, 0.78, 0.86)
-	sky_mat.ground_horizon_color = Color(0.86, 0.88, 0.90)
-	sky_mat.ground_curve = 0.08
-	sky_mat.sun_angle_max = 10.0
-	sky_mat.sun_curve = 0.12
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	# 不再使用天空背景：外围由 3D 云海覆盖，缝隙处用云层同色兜底。
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.74, 0.80, 0.87)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.74, 0.80, 0.88)
 	env.ambient_light_energy = 0.78
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_exposure = 0.95
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.86, 0.89, 0.92)
+	env.fog_light_color = Color(0.74, 0.80, 0.87)
 	env.fog_light_energy = 0.45
 	env.fog_density = 0.0006
 	env.fog_aerial_perspective = 0.35

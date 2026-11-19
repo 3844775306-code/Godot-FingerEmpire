@@ -9,6 +9,9 @@ var external_pan: Vector2 = Vector2.ZERO
 var min_zoom: float = 15.0
 var max_zoom: float = 20.0
 var edge_margin: int = 20   # 保留边缘滚动（可选）
+# 相机地面焦点最多到这里：地图边界内缩 3 米。屏幕外侧由 3D 云海覆盖，
+# 不允许把镜头拖到云层范围之外，避免屏幕出现没有地图也没有云的空白。
+const CAMERA_BOUND_MARGIN: float = 3.0
 
 # 鼠标中键拖拽相关
 var drag_start: Vector2
@@ -299,6 +302,23 @@ func _update_shake(delta: float) -> void:
 	h_offset = randf_range(-current, current)
 	v_offset = randf_range(-current, current)
 
+func _clamp_ground_point(center: Vector3) -> Vector3:
+	var half: float = RTSConfig.MAP_SIZE * 0.5
+	var lim: float = maxf(0.0, half - CAMERA_BOUND_MARGIN)
+	return Vector3(clampf(center.x, -lim, lim), center.y, clampf(center.z, -lim, lim))
+
+# 把已经移动过的相机拉回允许范围。拖拽/键盘/摇杆都可能一帧内冲出去，
+# 这里平移相机而不是重置焦点，保持当前俯角和缩放不变。
+func _clamp_camera_to_bounds() -> void:
+	if _follow_target:
+		return
+	var center := _screen_center_ground()
+	var clamped := _clamp_ground_point(center)
+	var dx: float = clamped.x - center.x
+	var dz: float = clamped.z - center.z
+	if absf(dx) > 0.001 or absf(dz) > 0.001:
+		global_translate(Vector3(dx, 0.0, dz))
+
 func _process(delta):
 	_update_shake(delta)
 	# 设置面板的放大倍数滑条：每帧比对一次，拖动立即生效（面板也会直接调 apply_zoom_mult）
@@ -327,6 +347,7 @@ func _process(delta):
 	# 方向键/摇杆也按当前视角换算：x 沿屏幕右、z 正值为后退（-z 为前进）
 	var move = _view_right() * direction.x + _view_forward() * (-direction.z)
 	global_translate(move * move_speed * delta * factor)
+	_clamp_camera_to_bounds()
 
 # ═══ 缩放联动（视野大小 ↔ 相机高度/俯角）═══
 # 应用缩放：保持屏幕中心的地面点不变，同步调整相机高度与俯角
@@ -340,6 +361,7 @@ func _apply_zoom_to(target_size: float):
 
 # 重新摆放相机：以地面焦点 center 为轴，随 size 改变高度与俯角
 func _rig_over_center(center: Vector3):
+	center = _clamp_ground_point(center)
 	var lo: float = zoom_min()
 	var span: float = maxf(0.001, zoom_max() - lo)
 	var t = clamp((size - lo) / span, 0.0, 1.0)
@@ -374,7 +396,7 @@ func _screen_center_ground() -> Vector3:
 func focus_on_ground(world_pos: Vector3) -> void:
 	if _follow_target:
 		stop_follow()
-	var target := Vector3(world_pos.x, 0.0, world_pos.z)
+	var target := _clamp_ground_point(Vector3(world_pos.x, 0.0, world_pos.z))
 	# 优先用地面碰撞取得真实高度（地形有起伏）
 	var space = get_world_3d().direct_space_state
 	if space:
@@ -392,6 +414,7 @@ func focus_on_ground(world_pos: Vector3) -> void:
 	dist = maxf(dist, 1.0)
 	global_position = target - fwd * dist
 	look_at(target, Vector3.UP)
+	_clamp_camera_to_bounds()
 	# 跳转后相机朝向可能变了，同步 yaw，避免之后滚轮缩放把视角转回去
 	_sync_yaw_from_camera()
 
@@ -437,6 +460,7 @@ func stop_follow():
 	size = _follow_saved.get("size", size)
 	projection = _follow_saved.get("projection", PROJECTION_ORTHOGONAL)
 	_follow_saved = {}
+	_clamp_camera_to_bounds()
 	# 恢复原视角后同步 yaw，缩放时保持恢复出来的朝向
 	_sync_yaw_from_camera()
 	# 恢复被隐藏的单位模型；单位已死亡则保持隐藏（交给毁坏模型展示）
