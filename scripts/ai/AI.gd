@@ -130,6 +130,15 @@ var _econ_metric_timer: float = 0.0
 var _econ_metric_cache: Dictionary = {}
 # 最近 10 秒采集样本，用于计算实时采集速度（不是整局累计平均）。
 var _econ_gather_samples: Array = []
+# 关键节点时间（秒）：-1 表示尚未发生，用于每次改动的纵向对比。
+var _kpi_first_infantry_t: float = -1.0
+var _kpi_castle3_t: float = -1.0
+var _kpi_first_siege_t: float = -1.0
+var _kpi_first_oil_t: float = -1.0
+var _kpi_infantry_done: bool = false
+var _kpi_castle3_done: bool = false
+var _kpi_siege_done: bool = false
+var _kpi_oil_done: bool = false
 var _territory_timer: float = 120.0
 var _hunt_target = null
 var _hunt_target_id: int = -1
@@ -2479,11 +2488,40 @@ func _econ_owner_totals() -> Dictionary:
 	return {}
 
 # 每 1 秒更新一次经济指标；阈值按农民达到 15 人后开始计时。
+# 关键节点只记录第一次发生的游戏时间，供每次改动纵向对比。
+func _update_kpi_timings() -> void:
+	if battle == null:
+		return
+	var gt: float = float(battle.game_time)
+	if not _kpi_oil_done:
+		if int(_get_resources().get("oil", 0)) > 0:
+			_kpi_first_oil_t = gt
+			_kpi_oil_done = true
+	if not _kpi_castle3_done:
+		var castle = get_peer_castle(my_peer_id)
+		if castle != null and int(castle.upgrade_level) >= 3:
+			_kpi_castle3_t = gt
+			_kpi_castle3_done = true
+	if _kpi_infantry_done and _kpi_siege_done:
+		return
+	for e in battle.entities.get_children():
+		if not (e is Army) or e.health <= 0 or not entity_belongs_to_me(e):
+			continue
+		if not _kpi_infantry_done and int(e.entity_id) == 11:
+			_kpi_first_infantry_t = gt
+			_kpi_infantry_done = true
+		if not _kpi_siege_done and int(e.entity_id) == 18:
+			_kpi_first_siege_t = gt
+			_kpi_siege_done = true
+		if _kpi_infantry_done and _kpi_siege_done:
+			break
+
 func _update_economy_metrics(delta: float) -> void:
 	_econ_metric_timer -= delta
 	if _econ_metric_timer > 0.0 or battle == null:
 		return
 	_econ_metric_timer = 1.0
+	_update_kpi_timings()
 	if count_unit(10) < 15:
 		return
 	var gt: float = float(battle.game_time)
@@ -2538,6 +2576,12 @@ func _update_economy_metrics(delta: float) -> void:
 		"gather_rate": live_gather,
 		"failure_counts": battle.get_ai_failure_counts(my_peer_id, my_team) \
 				if battle.has_method("get_ai_failure_counts") else {},
+		"kpi": {
+			"first_infantry": _kpi_first_infantry_t,
+			"castle3": _kpi_castle3_t,
+			"first_siege": _kpi_first_siege_t,
+			"first_oil": _kpi_first_oil_t,
+		},
 	}
 
 func get_economy_metrics() -> Dictionary:
@@ -5294,13 +5338,23 @@ func _upgrade_any_affordable_building() -> bool:
 
 
 func _try_produce_merchants_or_officials() -> bool:
-	for mid in [51, 44, 45, 43]:
-		# 追踪暴露：这些商人/官员单位多数还没解锁，原逻辑每轮都尝试生产并被 locked 拒绝。
-		if battle != null and battle.has_method("is_unit_unlocked") \
-				and not battle.is_unit_unlocked(mid, my_peer_id, my_team):
-			continue
-		if count_unit(mid) < 1 and can_afford(mid) and _can_train_unit():
-			if produce_unit(mid, "military.assault_recruit"): return true
+	# 商人只能由集市生产；集市没建/等级不够时连尝试都不要发，
+	# 否则面板会显示“调用过商人但没有生产队列”，误导成 AI 乱下命令。
+	var market_lv: int = 0
+	for b in _cached_buildings():
+		if b is Building and int(b.entity_id) == 52 and b.health > 0 \
+				and b.build_timer <= 0.0 and entity_belongs_to_me(b):
+			market_lv = maxi(market_lv, int(b.upgrade_level))
+	if market_lv > 0:
+		var need_lv: Dictionary = {51: 1, 44: 3, 45: 4, 43: 5}
+		for mid in [51, 44, 45, 43]:
+			if market_lv < int(need_lv.get(mid, 99)):
+				continue
+			if battle != null and battle.has_method("is_unit_unlocked") \
+					and not battle.is_unit_unlocked(mid, my_peer_id, my_team):
+				continue
+			if count_unit(mid) < 1 and can_afford(mid) and _can_train_unit():
+				if produce_unit(mid, "military.assault_recruit"): return true
 	if count_building(42) > 0:
 		var alv = _get_academy_lv()
 		for i in range(alv):
