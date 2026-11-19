@@ -1447,8 +1447,8 @@ func _layout_ai_command_log() -> void:
 	if _ai_command_log_panel == null or not is_instance_valid(_ai_command_log_panel):
 		return
 	var vp := get_viewport().get_visible_rect().size
-	var w: float = 500.0
-	_ai_command_log_panel.size = Vector2(w, minf(440.0, vp.y - 220.0))
+	var w: float = 790.0
+	_ai_command_log_panel.size = Vector2(w, minf(470.0, vp.y - 220.0))
 	_ai_command_log_panel.position = Vector2(vp.x - w - 24.0, 176.0)
 
 func _toggle_ai_command_log() -> void:
