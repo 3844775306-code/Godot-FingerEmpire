@@ -219,6 +219,7 @@ func _run_seed(seed_id: int) -> void:
 	Engine.time_scale = 1.0
 	_write_seed_csv(seed_id, rows)
 	_dump_buildings(seed_id)
+	_dump_armies(seed_id, ais)
 	var summary: Dictionary = _summarize(seed_id, rows, end_reason, ais.size())
 	_summaries.append(summary)
 	print("[SELFPLAY] seed=%d done reason=%s samples=%d wall=%.1fs" % [
@@ -508,6 +509,46 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 				p.store_line(",".join(parts))
 		p.close()
 	return samples_path
+
+func _dump_armies(seed_id: int, ais: Array) -> void:
+	# 对账用：每个 AI 每种兵的「累计产出 / 当前存活 / 队列中 / 首次出现」。
+	var ids: Array = [10, 11, 12, 13, 14, 15, 16, 17, 18, 35, 36, 37, 38, 43, 44, 45, 51, 55, 58, 59]
+	var out: Array = []
+	for ai in ais:
+		if not is_instance_valid(ai):
+			continue
+		var st: Dictionary = ai.army_stats() if ai.has_method("army_stats") else {}
+		var produced: Dictionary = st.get("produced", {})
+		var first_seen: Dictionary = st.get("first_seen", {})
+		var alive: Dictionary = {}
+		var queued: Dictionary = {}
+		for uid in ids:
+			alive[str(uid)] = int(ai.count_unit(int(uid)))
+			queued[str(uid)] = 0
+		for b in _battle._buildings:
+			if not is_instance_valid(b) or not ai.entity_belongs_to_me(b):
+				continue
+			for q in b.production_queue:
+				var key: String = str(int(q))
+				queued[key] = int(queued.get(key, 0)) + 1
+		var produced_str: Dictionary = {}
+		for k in produced.keys():
+			produced_str[str(int(k))] = int(produced[k])
+		var first_str: Dictionary = {}
+		for k in first_seen.keys():
+			first_str[str(int(k))] = float(first_seen[k])
+		out.append({
+			"seed": seed_id, "peer": int(ai.my_peer_id),
+			"produced": produced_str, "alive": alive, "queued": queued, "first_seen": first_str,
+			"pop": ai._get_population() if ai.has_method("_get_population") else {},
+			"land": int(ai.count_land_army()) if ai.has_method("count_land_army") else -1,
+			"t": float(_battle.game_time),
+		})
+	var path: String = "%s/army_seed_%d.json" % [_out_root, seed_id]
+	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"seed": seed_id, "peers": out}, "  "))
+		f.close()
 
 func _dump_buildings(seed_id: int) -> void:
 	# 5 分钟结束时的建筑清单：谁、什么建筑、等级、是否在建。

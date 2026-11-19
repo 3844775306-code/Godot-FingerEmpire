@@ -3851,6 +3851,7 @@ var stat_produce_calls: int = 0
 var stat_produce_ok: int = 0
 var stat_produce_fail: Dictionary = {}
 var stat_produced_units: Dictionary = {}
+var _unit_first_seen: Dictionary = {}
 var _production_pump_timer: float = 0.0
 
 # 生产独立节拍：富资源/测试模式每 1 秒补一次兵，不再等下一次 think
@@ -3877,6 +3878,10 @@ func _stat_tick() -> void:
 	if minute == _stat_minute:
 		return
 	_stat_minute = minute
+	# 记录各兵种"第一次出现"的时间（分种统计，60 秒精度）。
+	for _uid in [10, 11, 12, 13, 14, 15, 16, 17, 18, 35, 36, 37, 38, 43, 44, 45, 51, 55, 58, 59]:
+		if not _unit_first_seen.has(int(_uid)) and count_unit(int(_uid)) > 0:
+			_unit_first_seen[int(_uid)] = float(battle.game_time)
 	stat_history.append({
 		"t": minute * 60,
 		"calls": stat_place_calls,
@@ -3932,6 +3937,12 @@ func _ensure_outpost_kit() -> void:
 		if build_building(int(bid), pos):
 			return
 
+
+func army_stats() -> Dictionary:
+	return {
+		"produced": stat_produced_units.duplicate(),
+		"first_seen": _unit_first_seen.duplicate(),
+	}
 
 func produce_stats() -> Dictionary:
 	return {
