@@ -1946,15 +1946,12 @@ func _build_gate_count_cap(c: Dictionary) -> String:
 	return ""
 
 
-func _build_gate_enemy_near(c: Dictionary) -> String:
-	var id: int = int(c["id"])
-	if not _enemy_army_within(c["pos"]):
-		return ""
-	# 民居/兵营被拆且基地正在挨打时，必须允许在城堡背侧紧急重建，
-	# 否则会陷入"被打→建筑没了→永远不敢造→人口/产能停摆"的死循环。
-	if id in [21, 28] and _base_under_attack():
-		return ""
-	return "建造点附近有敌军"
+func _build_gate_enemy_near(_c: Dictionary) -> String:
+	# 敌军已从"硬约束（10 米内禁止落建筑）"改成"软约束"：
+	# 具体位置由 find_valid_build_position 里的威胁评分决定，
+	# 近距离/多敌人只降低该点的优先级，不再直接否决整次建造。
+	# 这样在 3v3 混战里 AI 仍能继续扩建（代价是可能被拆）。
+	return ""
 
 
 func _build_gate_vision(c: Dictionary) -> String:
@@ -2088,6 +2085,7 @@ func _commit_build(c: Dictionary) -> bool:
 		var face_target: Vector3 = b.global_position + Vector3(facing.x, 0.0, facing.z).normalized()
 		b.look_at(face_target, Vector3.UP)
 	b.start_construction(5.0, cfg)
+	stat_foundations += 1
 	if builder != null and is_instance_valid(builder):
 		battle.assign_builders(b, [builder.get_instance_id()])
 		if _worker_director != null:
@@ -3122,6 +3120,7 @@ func _decide_stage_5() -> void:
 	_ensure_early_tower_quota()
 	_ensure_house_quota()
 	_ensure_stalled_site_builders()
+	_stat_tick()
 
 # 开局 15 秒后仍无兵营时，不允许主城升级抢走木材/石料。
 func _early_barracks_needed() -> bool:
@@ -3525,46 +3524,74 @@ func _diplo_send_tribute(ally: int):
 		_diplo_last_tribute_time = battle.game_time
 
 func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
-	# 网格扫描（离中心由近到远），替代原来的"随机 12 角度 × 10 距离"：
-	# 随机采样在基地贴边/贴水时大量落点无效，实测 80% 落点失败是"图外/水面"，
-	# 明明周围有空间却一直判"没有合法位置"。网格扫描保证半径内有空地就能找到。
-	#
-	# 性能：把"视野/间距/地形"都用一次快照数组做距离比较，只在候选点通过前三个
-	# 便宜条件后才调用昂贵的 _enemy_army_within / _can_place_ai_building；
-	# 单次调用上限 60 个候选点（约 1~2ms），避免每帧扫描拖高帧耗。
+	# 网格扫描 + 软威胁评分：
+	#   1. 先试上次成功点附近（缓存），通常直接命中，省掉一次扫描；
+	#   2. 否则按离中心由近到远枚举候选点，敌军威胁只影响评分、不再一票否决；
+	#   3. 过程中记录选址调用次数与失败分类，供压测数据链使用。
+	stat_place_calls += 1
 	var cfg = EntityDatabase.get_config(building_id)
 	var radius: float = maxf(0.5, float(cfg.get("body_radius", 1.0)))
 	var gap: float = 2.0 if _rich_throughput() else 3.0
 	var half: float = RTSConfig.MAP_SIZE / 2.0 - 2.0
 	var buildings: Array = _cached_buildings()
 	var armies: Array = _cached_armies()
+
+	# 快路径：上次同类型建筑的落成点附近再找一个（基地内连续建造很常见）
+	var cached_pos = _last_build_center.get(int(building_id), null)
+	if cached_pos is Vector3 and cached_pos != Vector3.ZERO:
+		var quick: Vector3 = _scan_around(cached_pos, building_id, radius, gap, half, buildings, armies, 12)
+		if quick != Vector3.ZERO:
+			stat_place_found += 1
+			return quick
+
 	var offsets: Array = _build_scan_offsets()
-	var checked: int = 0
+	var found: Vector3 = _scan_at(near_pos, offsets, building_id, radius, gap, half, buildings, armies, 60)
+	if found != Vector3.ZERO:
+		stat_place_found += 1
+		_last_build_center[int(building_id)] = found
+		return found
+	stat_place_fail["scan"] = int(stat_place_fail.get("scan", 0)) + 1
+	return Vector3.ZERO
+
+
+var _last_build_center: Dictionary = {}
+
+# 在某个中心点周围做一次有界扫描（offset 表由调用方给）。
+func _scan_around(center: Vector3, building_id: int, radius: float, gap: float, half: float,
+		buildings: Array, armies: Array, limit: int) -> Vector3:
+	return _scan_at(center, _build_scan_offsets(), building_id, radius, gap, half, buildings, armies, limit)
+
+
+# 在 center 周围扫描候选点；返回最佳位置（威胁评分最低），找不到返回 ZERO。
+func _scan_at(center: Vector3, offsets: Array, building_id: int, radius: float, gap: float,
+		half: float, buildings: Array, armies: Array, limit: int) -> Vector3:
+	# 先做便宜筛选（图内/地形/间距/视野），再收集威胁评分最低的若干候选，
+	# 最后只对这几个候选做昂贵的体积相交校验。扫描 60 个点也只需 3~5 次
+	# _can_place_ai_building，避免把单帧耗时拉高。
+	var candidates: Array = []
+	var evaluated: int = 0
 	for off in offsets:
-		var test = Vector3(near_pos.x + float(off[1]), 0.0, near_pos.z + float(off[2]))
+		var test = Vector3(center.x + float(off[1]), 0.0, center.z + float(off[2]))
 		if test.x < -half or test.x > half or test.z < -half or test.z > half:
+			stat_place_fail["map"] = int(stat_place_fail.get("map", 0)) + 1
 			continue
 		var gx: int = int(round(test.x + half))
 		var gz: int = int(round(test.z + half))
 		if battle.get_terrain_at_grid(gx, gz) != 0:
+			stat_place_fail["terrain"] = int(stat_place_fail.get("terrain", 0)) + 1
 			continue
-		# 间距：离任何建筑都太近就跳过（真正的相交由 _can_place_ai_building 再判一次）
 		var spaced: bool = true
 		for b in buildings:
 			if not is_instance_valid(b) or b.health <= 0:
 				continue
-			# 城墙(27)不参与这条软间距：墙是首尾相接的连续墙段，若按"半径+2米"的
-			# 净空去躲，一整圈墙会把基地内外各 5 米宽的带状区域全部判成不可建，
-			# 这正是"主基地 25~30 座就到顶"的真正原因。墙与建筑的真实间距
-			# 由 _can_place_ai_building 按 1.6 米判定（允许贴墙收口）。
 			if int(b.entity_id) == 27:
 				continue
 			if test.distance_to(b.global_position) < radius + float(b.body_radius) + gap:
 				spaced = false
 				break
 		if not spaced:
+			stat_place_fail["space"] = int(stat_place_fail.get("space", 0)) + 1
 			continue
-		# 视野：必须在我方单位/建筑视野内，否则看不到施工也守不住
 		var in_vision: bool = false
 		for e in armies:
 			if not is_instance_valid(e) or e.health <= 0 or not entity_belongs_to_me(e):
@@ -3580,19 +3607,85 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 					in_vision = true
 					break
 		if not in_vision:
+			stat_place_fail["vision"] = int(stat_place_fail.get("vision", 0)) + 1
 			continue
-		checked += 1
-		if checked > 60:
+		evaluated += 1
+		var threat: float = _build_site_threat(test)
+		var score: float = threat * 3.0 + sqrt(float(off[0])) * 0.03
+		candidates.append([score, test, threat])
+		if threat <= 0.0:
 			break
-		if _enemy_army_within(test) and not _base_under_attack():
-			continue
-		if not _can_place_ai_building(building_id, test):
-			continue
-		return test
+		if evaluated >= limit:
+			break
+	if candidates.is_empty():
+		return Vector3.ZERO
+	candidates.sort_custom(func(x, y): return float(x[0]) < float(y[0]))
+	var checked: int = 0
+	for c in candidates:
+		if checked >= 5:
+			break
+		checked += 1
+		if _can_place_ai_building(building_id, c[1]):
+			if float(c[2]) > 0.0:
+				stat_place_fail["threat"] = int(stat_place_fail.get("threat", 0)) + 1
+			return c[1]
+		stat_place_fail["overlap"] = int(stat_place_fail.get("overlap", 0)) + 1
 	return Vector3.ZERO
+
+
+# 某点的敌军威胁值：每个敌人按距离线性衰减（18 米内），并按攻击力加权。
+# 这是"软约束"的核心：威胁高只是排序靠后，不再禁止建造。
+func _build_site_threat(pos: Vector3) -> float:
+	var t: float = 0.0
+	for e in _cached_armies():
+		if not is_instance_valid(e) or e.health <= 0:
+			continue
+		if int(e.target_type) <= 0 and float(e.attack) <= 0.0:
+			continue
+		if not _entity_is_enemy(e):
+			continue
+		var d: float = pos.distance_to(e.global_position)
+		if d >= 18.0:
+			continue
+		t += (1.0 - d / 18.0) * (1.0 + float(e.attack) / 120.0)
+	return t
 
 # 扫描偏移缓存：step 2.5 米、半径 40 米，共约 800 个点，按距离升序。
 var _scan_offsets_cache: Array = []
+
+# ── 建造数据链统计（每轮采样由自对弈工具读取）──
+# 选址调用次数 / 选址失败分类 / 落地地基数，用来回答"AI 到底试了多少次、卡在哪"。
+var stat_place_calls: int = 0
+var stat_place_found: int = 0
+var stat_place_fail: Dictionary = {"map": 0, "terrain": 0, "space": 0, "vision": 0, "threat": 0, "overlap": 0}
+var stat_foundations: int = 0
+var _stat_minute: int = -1
+var stat_history: Array = []      # 每分钟一条：{t, calls, found, foundations, fail...}
+
+func _stat_tick() -> void:
+	if battle == null:
+		return
+	var minute: int = int(float(battle.game_time) / 60.0)
+	if minute == _stat_minute:
+		return
+	_stat_minute = minute
+	stat_history.append({
+		"t": minute * 60,
+		"calls": stat_place_calls,
+		"found": stat_place_found,
+		"foundations": stat_foundations,
+		"fail": stat_place_fail.duplicate(),
+	})
+	if stat_history.size() > 40:
+		stat_history.pop_front()
+
+func build_stats() -> Dictionary:
+	return {
+		"place_calls": stat_place_calls,
+		"place_found": stat_place_found,
+		"foundations": stat_foundations,
+		"fail": stat_place_fail.duplicate(),
+	}
 
 func _build_scan_offsets() -> Array:
 	if not _scan_offsets_cache.is_empty():
@@ -5387,11 +5480,18 @@ func _process_line_1():
 			upgrade_building(b_id)
 			
 	for b_id in wanted_buildings:
-		var target = _effective_producer_target(b_id)
-		if count_building(b_id) < target and can_afford_building(b_id):
+		# 富资源时允许同类建筑一轮连铺最多 3 个（原来每轮只 1 个，
+		# 有 20 个目标也要 20 轮 × 决策间隔才下得完单）。
+		var batch: int = 3 if _rich_throughput() else 1
+		for _bi in range(batch):
+			var target = _effective_producer_target(b_id)
+			if count_building(b_id) >= target or not can_afford_building(b_id):
+				break
 			var bpos = _get_build_position(b_id)
-			if bpos != Vector3.ZERO:
-				build_building(b_id, bpos)
+			if bpos == Vector3.ZERO:
+				break
+			if not build_building(b_id, bpos):
+				break
 			
 	_ai_expand_territory()
 
@@ -6231,9 +6331,15 @@ func _ensure_house_quota() -> void:
 	for k in cost:
 		if int(res.get(k, 0)) < int(cost[k]):
 			return
-	var hp: Vector3 = _find_build_position_near_own(28)
-	if hp != Vector3.ZERO and _force_house_builder(hp):
-		build_building(28, hp)
+	var house_batch: int = 3 if _rich_throughput() else 1
+	for _hi in range(house_batch):
+		if count_building(28) >= required:
+			break
+		var hp: Vector3 = _find_build_position_near_own(28)
+		if hp == Vector3.ZERO or not _force_house_builder(hp):
+			break
+		if not build_building(28, hp):
+			break
 
 # 六 AI 混战时经常只有 0~1 座兵营：普通建造循环被升级/资源储备打断后，
 # 人口一满就再也补不上生产建筑。这里每轮决策兜底保证至少 2 座兵营。

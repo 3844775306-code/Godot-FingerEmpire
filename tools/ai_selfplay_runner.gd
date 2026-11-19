@@ -218,6 +218,7 @@ func _run_seed(seed_id: int) -> void:
 			break
 	Engine.time_scale = 1.0
 	_write_seed_csv(seed_id, rows)
+	_dump_buildings(seed_id)
 	var summary: Dictionary = _summarize(seed_id, rows, end_reason, ais.size())
 	_summaries.append(summary)
 	print("[SELFPLAY] seed=%d done reason=%s samples=%d wall=%.1fs" % [
@@ -300,6 +301,17 @@ func _peer_row(ai) -> Dictionary:
 	row["comp"] = ";".join(comp_parts)
 	var _c = ai.get_peer_castle(ai.my_peer_id)
 	row["castle_lv"] = int(_c.upgrade_level) if _c != null else 0
+	var _bs: Dictionary = ai.build_stats() if ai.has_method("build_stats") else {}
+	row["place_calls"] = int(_bs.get("place_calls", 0))
+	row["place_found"] = int(_bs.get("place_found", 0))
+	row["foundations"] = int(_bs.get("foundations", 0))
+	var _bf: Dictionary = _bs.get("fail", {})
+	row["pf_map"] = int(_bf.get("map", 0))
+	row["pf_terrain"] = int(_bf.get("terrain", 0))
+	row["pf_space"] = int(_bf.get("space", 0))
+	row["pf_vision"] = int(_bf.get("vision", 0))
+	row["pf_overlap"] = int(_bf.get("overlap", 0))
+	row["pf_scan"] = int(_bf.get("scan", 0))
 	var _bl = 0
 	for _b in _battle._buildings:
 		if is_instance_valid(_b) and int(_b.entity_id) == 21 and ai.entity_belongs_to_me(_b):
@@ -450,7 +462,7 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 		f.close()
 	var p: FileAccess = FileAccess.open(peers_path, FileAccess.WRITE)
 	if p != null:
-		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,econ_army_conv,econ_civil_conv,oil,boats,fail_counts,first_infantry,castle3,first_siege,first_oil,army20,army40,army60,comp,castle_lv,barracks_lv")
+		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,econ_army_conv,econ_civil_conv,oil,boats,fail_counts,first_infantry,castle3,first_siege,first_oil,army20,army40,army60,comp,castle_lv,barracks_lv,place_calls,place_found,foundations,pf_map,pf_terrain,pf_space,pf_vision,pf_overlap,pf_scan")
 		for r in rows:
 			for pr in r["peers"]:
 				var vals: Array = [
@@ -468,6 +480,8 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 					int(pr["role_hauler"]), int(pr["reb_count"]), int(pr["reb_moved"]),
 					int(pr["qg"]), int(pr["qwo"]), int(pr["qs"]), int(pr["qf"]),
 					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]), int(pr["econ_overflow"]), "%.3f" % float(pr["econ_tension"]), "%.3f" % float(pr["econ_conv"]), "%.3f" % float(pr["econ_gather"]), "%.3f" % float(pr["econ_army_conv"]), "%.3f" % float(pr["econ_civil_conv"]), int(pr["oil"]), int(pr["boats"]), String(pr["fail_counts"]), "%.1f" % float(pr["first_infantry"]), "%.1f" % float(pr["castle3"]), "%.1f" % float(pr["first_siege"]), "%.1f" % float(pr["first_oil"]), "%.1f" % float(pr["army20"]), "%.1f" % float(pr["army40"]), "%.1f" % float(pr["army60"]), String(pr["comp"]), int(pr["castle_lv"]), int(pr["barracks_lv"]),
+					int(pr["place_calls"]), int(pr["place_found"]), int(pr["foundations"]),
+					int(pr["pf_map"]), int(pr["pf_terrain"]), int(pr["pf_space"]), int(pr["pf_vision"]), int(pr["pf_overlap"]), int(pr["pf_scan"]),
 				]
 				var parts := PackedStringArray()
 				for v in vals:
@@ -475,6 +489,29 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 				p.store_line(",".join(parts))
 		p.close()
 	return samples_path
+
+func _dump_buildings(seed_id: int) -> void:
+	# 5 分钟结束时的建筑清单：谁、什么建筑、等级、是否在建。
+	var out: Array = []
+	if _battle != null:
+		for b in _battle._buildings:
+			if not is_instance_valid(b) or b.health <= 0:
+				continue
+			var owner: int = int(b.get("owner_peer_id")) if "owner_peer_id" in b else -1
+			out.append({
+				"owner": owner,
+				"team": int(b.team),
+				"id": int(b.entity_id),
+				"x": snappedf(float(b.global_position.x), 0.1),
+				"z": snappedf(float(b.global_position.z), 0.1),
+				"lv": int(b.get("upgrade_level")) if "upgrade_level" in b else 0,
+				"under": float(b.get("build_timer")) > 0.0,
+			})
+	var path: String = "%s/buildings_seed_%d.json" % [_out_root, seed_id]
+	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"seed": seed_id, "t": _battle.game_time if _battle else 0.0, "buildings": out}, "  "))
+		f.close()
 
 func _summarize(seed_id: int, rows: Array, end_reason: String, ai_count: int) -> Dictionary:
 	var tot: Dictionary = {"engage": 0, "push": 0, "idle": 0, "move": 0, "other": 0}
