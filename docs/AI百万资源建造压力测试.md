@@ -157,6 +157,8 @@ if build_workers >= builder_cap and (not critical or build_workers >= builder_ca
 
 ### 8.3 复测结果（同样 3 局 × 5 分钟 3v3，脚本错误 0）
 
+![前后对比](ai-analysis/rich_tm6/before_after.png)
+
 | 指标 | 修复前 | 修复后 |
 |---|---|---|
 | 每 AI 终局建筑（平均） | {bm:.1f} 座 | **{am:.1f} 座** |
