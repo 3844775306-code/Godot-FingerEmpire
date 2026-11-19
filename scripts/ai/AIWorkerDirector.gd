@@ -178,7 +178,8 @@ func _recover_stuck_gatherers(workers: Array) -> void:
 	_last_no_path_workers = no_path
 
 func _trim_excess_builders(workers: Array) -> void:
-	var cap: int = clampi(int(ceil(float(workers.size()) * 0.25)), 2, 4)
+	var early_boom: bool = _ctx != null and float(_ctx.game_time()) < 480.0
+	var cap: int = clampi(int(ceil(float(workers.size()) * 0.25)), 2, 6 if early_boom else 4)
 	var building_workers: Array = []
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
@@ -212,7 +213,8 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 	_sync_roster()
 	_release_finished_builders()
 	var build_workers: int = maxi(_count_build_orders(), _builder_reservations.size())
-	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.25)), 2, 4)
+	var early_boom: bool = _ctx != null and float(_ctx.game_time()) < 480.0
+	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.25)), 2, 6 if early_boom else 4)
 	if build_workers >= builder_cap and (not critical or build_workers >= builder_cap + 2):
 		return null
 	var now: float = float(_ctx.game_time())
@@ -910,5 +912,6 @@ func _now() -> float:
 
 func set_ports(p) -> void:
 	_ports = p
+
 
 

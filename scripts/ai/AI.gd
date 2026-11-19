@@ -5039,8 +5039,47 @@ func _process_line_1():
 	_ai_expand_territory()
 
 
+func _boom_tech_needed() -> bool:
+	return battle != null and battle.game_time < 480.0 and count_land_army() < 20
+
+# 爆兵期升级顺序：主城3级 → 兵营2级 → 兵营3级；完成前不让重装科技/储备截胡。
+func _boom_tech_upgrade() -> bool:
+	if count_building(21) <= 0:
+		return false
+	var castle = get_peer_castle(my_peer_id)
+	if castle == null:
+		return false
+	if int(castle.upgrade_level) < 3:
+		if castle.can_upgrade() and _can_afford_upgrade_raw(castle):
+			upgrade_building(20)
+			return true
+		return false
+	for b in _cached_buildings():
+		if not (b is Building) or not entity_belongs_to_me(b) or int(b.entity_id) != 21:
+			continue
+		if b.health <= 0 or b.build_timer > 0.0:
+			continue
+		if int(b.upgrade_level) < 3 and b.can_upgrade() and _can_afford_upgrade_raw(b):
+			upgrade_building(21)
+			return true
+	return false
+
+func _can_afford_upgrade_raw(b) -> bool:
+	if b == null or not is_instance_valid(b):
+		return false
+	var cost: Dictionary = b.get_upgrade_cost()
+	var res: Dictionary = _get_resources()
+	for k in cost:
+		if int(res.get(k, 0)) < int(cost[k]):
+			return false
+	return true
+
 # 优先升级：兵营(21)升到4级，受城堡等级限制则先升城堡
 func _priority_upgrade():
+	# 快速爆兵阶段先保主城3级/兵营3级：只有步兵可出时军队会长期卡在 5~10。
+	# 这个分支放在重装科技/投石机储备之前，避免中期科技把城堡升级资源抽走。
+	if _boom_tech_needed() and _boom_tech_upgrade():
+		return true
 	if _ensure_heavy_siege_tech():
 		return true
 	if _trebuchet_reserve_active():
