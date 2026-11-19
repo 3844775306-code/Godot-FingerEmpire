@@ -6430,18 +6430,6 @@ func get_command_table() -> Dictionary:
 			"produce": prod_states,
 		})
 	return {"peer": my_peer_id, "team": my_team, "rows": rows}
-	var tgt = e.get("current_target")
-	if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
-		return String(tgt.resource_type)
-	var cargo = e.get("cargo")
-	if cargo is Dictionary:
-		for rk in ["gold", "wood", "stone", "food", "oil"]:
-			if int(cargo.get(rk, 0)) > 0:
-				return rk
-	var last = e.get("last_resource_target")
-	if last != null and is_instance_valid(last) and last is WorldResource:
-		return String(last.resource_type)
-	return ""
 
 func _ai_worker_resource_type(e) -> String:
 	var tgt = e.get("current_target")
