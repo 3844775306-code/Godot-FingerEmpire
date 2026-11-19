@@ -536,7 +536,8 @@ func _dump_build_stats(seed_id: int, ais: Array) -> void:
 		if not is_instance_valid(ai):
 			continue
 		var st: Dictionary = ai.build_stats() if ai.has_method("build_stats") else {}
-		out.append({"seed": seed_id, "peer": int(ai.my_peer_id), "t": float(_battle.game_time), "stats": st})
+		var stall: Dictionary = ai.stall_stats() if ai.has_method("stall_stats") else {}
+		out.append({"seed": seed_id, "peer": int(ai.my_peer_id), "t": float(_battle.game_time), "stats": st, "stall": stall})
 	var path: String = "%s/build_stats_seed_%d.json" % [_out_root, seed_id]
 	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
 	if f != null:

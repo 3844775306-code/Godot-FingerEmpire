@@ -1440,6 +1440,21 @@ func _produce_reject_text(code: String) -> String:
 		"": return "资源不足或条件不满足"
 	return "资源不足：" + code
 
+func _build_backoff_seconds(reason: String) -> float:
+	if reason == "":
+		return 1.0
+	if reason.contains("未解锁"):
+		return 60.0
+	if reason.contains("在建建筑已达上限"):
+		return 0.0
+	if reason.contains("等待建筑农民") or reason.contains("没有可用建造农民"):
+		return 0.0
+	if reason.contains("不在视野"):
+		return 0.0
+	if reason.contains("附近有敌军"):
+		return 0.0
+	return 1.0
+
 func _inc_build_reject(building_id: int, reason: String) -> void:
 	var key: int = int(building_id)
 	if not stat_build_reject.has(key):
@@ -1816,8 +1831,12 @@ func build_building(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZE
 		var reason := _last_build_reject if _last_build_reject != "" else "资源不足/没有合法位置/没有建造者"
 		_last_build_reject_by_id[building_id] = reason
 		# 同一建筑失败后短暂退避，避免每个决策周期重复刷同一个失败原因。
-		if battle != null:
-			_build_retry_at_by_id[building_id] = float(battle.game_time) + 3.0
+		# 只有"真失败"才退避：无位置/缺资源/silent → 1 秒；
+		# "在建已满/等农民/视野/敌军"属于暂时不可，不锁（下个决策再试）。
+		# "未解锁"给较长冷却，避免每轮刷同样的失败。
+		var _bo: float = _build_backoff_seconds(reason)
+		if battle != null and _bo > 0.0:
+			_build_retry_at_by_id[building_id] = float(battle.game_time) + _bo
 		_log_ai_failure("建造", String(cfg2.get("name", building_id)), reason, "build:%d" % building_id)
 	return ok
 
@@ -1832,7 +1851,12 @@ func _own_under_construction_count() -> int:
 	return n
 
 func _build_parallel_limit() -> int:
-	var base: int = 3 if (battle != null and float(battle.game_time) < 300.0) else 4
+	# 基础 5 座同时在建（原来 3 座）：实测"在建建筑已达上限"占全部建造失败 19%，
+	# 农民 8 个以上就支撑得起 5 个工地。
+	# 并行工地按农民数决定：8 个农民撑 3 个、12 个撑 4 个、15 个以上撑 5 个。
+	# 固定 5 会把农民摊薄，工地开了却没人施工（实测停工时长 268~281 秒）。
+	var workers: int = int(count_unit(10))
+	var base: int = clampi(int(workers / 3), 3, 5)
 	if not _rich_throughput():
 		return base
 	# 资源富余（或测试模式资源拉满）时把工地铺开：上限随农民数增长，
@@ -1860,6 +1884,18 @@ var _next_stalled_site_at: float = 0.0
 # 普通工地缺人兜底：已经拍下地基、但旁边没有农民（或 awaiting_builder）的己方建筑，
 # 每 2 秒最多补派 3 个农民。此前只有"升时代条件建筑"有这套兜底（_ensure_age_pending_builders），
 # 所以民居/兵营/塔的工地一旦缺人就长期空转，白占并行名额。
+# 地基停工统计：记录"地基已拍下、但超过 15 秒没有农民在场"的工地。
+var _stall_since: Dictionary = {}      # building uid -> 首次发现停工的 game_time
+var stat_stall: Dictionary = {}        # building entity_id -> {"count": n, "max_age": s}
+var stat_stall_no_builder: int = 0
+var stat_stall_still_waiting: int = 0
+
+func stall_stats() -> Dictionary:
+	var out: Dictionary = {}
+	for k in stat_stall.keys():
+		out[str(k)] = stat_stall[k].duplicate()
+	return {"waste": out, "no_builder": stat_stall_no_builder, "still_waiting": stat_stall_still_waiting}
+
 func _ensure_stalled_site_builders() -> void:
 	if battle == null or not battle.has_method("assign_builders"):
 		return
@@ -1878,17 +1914,33 @@ func _ensure_stalled_site_builders() -> void:
 		# 有农民正在施工就跳过；只救"没人"或"等着人"的工地。
 		if int(b.get("builder_count_cache")) > 0 and not bool(b.get("awaiting_builder")):
 			continue
+		var _uid: int = b.get_instance_id()
+		var _now2: float = float(battle.game_time)
+		if not _stall_since.has(_uid):
+			_stall_since[_uid] = _now2
+		var _age: float = _now2 - float(_stall_since[_uid])
+		if _age >= 15.0:
+			var _eid: int = int(b.entity_id)
+			var _rec: Dictionary = stat_stall.get(_eid, {"count": 0, "max_age": 0.0})
+			_rec["count"] = int(_rec["count"]) + 1
+			_rec["max_age"] = maxf(float(_rec["max_age"]), _age)
+			stat_stall[_eid] = _rec
 		# 优先走 WorkerDirector（它能把正在采集的农民改派过来）；
 		# battle.assign_builders 只认 _work_target_id == -1 的农民，抽不到采集者。
 		var w = null
 		if _worker_director != null:
 			w = _worker_director.acquire_builder(b.global_position, false, 80.0, "stalled_site")
 		if w == null:
+			if _age >= 15.0:
+				stat_stall_no_builder += 1
 			continue
 		if battle.assign_builders(b, [w.get_instance_id()]) > 0:
 			if _worker_director != null:
 				_worker_director.on_builder_assigned(w, b, "build")
+			_stall_since.erase(_uid)
 			fixed += 1
+		elif _age >= 15.0:
+			stat_stall_still_waiting += 1
 
 # 静默失败：外层只记通用原因（"资源不足/没有合法位置/没有建造者"），不覆盖具体原因。
 const GATE_SILENT: String = "<silent>"
@@ -1943,10 +1995,25 @@ func _run_build_gates(c: Dictionary) -> String:
 	return ""
 
 
-func _build_gate_parallel(_c: Dictionary) -> String:
-	if _own_under_construction_count() >= _build_parallel_limit():
-		return "在建建筑已达上限，先完成现有"
-	return ""
+const MILITARY_BUILD_IDS: Array = [21, 24, 29, 42, 54]
+
+func _own_military_under_count() -> int:
+	var n: int = 0
+	for b in _cached_buildings():
+		if b is Building and is_instance_valid(b) and entity_belongs_to_me(b) \
+				and b.health > 0 and float(b.build_timer) > 0.0 and int(b.entity_id) in MILITARY_BUILD_IDS:
+			n += 1
+	return n
+
+func _build_gate_parallel(c: Dictionary) -> String:
+	var id: int = int(c["id"])
+	if _own_under_construction_count() < _build_parallel_limit():
+		return ""
+	# 军事建筑专用名额：兵营/攻城车间/重装厂/书院/修道院 可以在总名额之外再开最多 2 个工地，
+	# 避免军事建筑永远排在民居/塔后面等名额。
+	if id in MILITARY_BUILD_IDS and _own_military_under_count() < 2 and int(count_unit(10)) >= 10:
+		return ""
+	return "在建建筑已达上限，先完成现有"
 
 
 func _build_gate_unlock(c: Dictionary) -> String:

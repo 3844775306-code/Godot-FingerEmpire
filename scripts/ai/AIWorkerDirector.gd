@@ -217,7 +217,9 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 	_release_finished_builders()
 	var build_workers: int = maxi(_count_build_orders(), _builder_reservations.size())
 	var early_boom: bool = _ctx != null and float(_ctx.game_time()) < 480.0
-	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.25)), 2, 6 if early_boom else 4)
+	# 建造者上限 40%（原来 25%）：8 个农民时只能派 2 人，5 个工地根本不够，
+	# 实测出现 255 次"想救停工工地但拿不到农民"。最少 3 人、最多 8 人（前期）。
+	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.4)), 3, 8 if early_boom else 6)
 	# 资源富余时把更多农民转成建造者：钱花不出去时，采集的边际收益是 0，
 	# 把一半农民压到工地才能把资源换成建筑（硬顶 12，保留一半采集）。
 	if _ctx != null and _ctx.rich_throughput():
