@@ -5744,6 +5744,31 @@ func _process_line_4():
 			# 上限从 30 提到 40：后期野战兵常常多于 30，剩下的人一直待命
 			attack_move(target.global_position, 40)
 
+# 渔船依赖船坞；普通建造循环里船坞经常被兵营/升级挤掉，导致 AI 永远没有渔船。
+# 地图上存在油井且主城2级后，主动补一座靠近油田的船坞。
+func _ensure_shipyard_for_oil() -> void:
+	if battle == null or count_building(23) > 0:
+		return
+	var has_oil := false
+	for e in battle.entities.get_children():
+		if e is WorldResource and e.health > 0 and String(e.resource_type) == "oil":
+			has_oil = true
+			break
+	if not has_oil:
+		return
+	var castle = get_peer_castle(my_peer_id)
+	if castle == null or castle.upgrade_level < 2:
+		return
+	if not can_afford_building(23):
+		return
+	if cached_shipyard_pos == Vector3.ZERO:
+		_cache_shipyard_location()
+	var pos: Vector3 = cached_shipyard_pos
+	if pos == Vector3.ZERO:
+		pos = _find_shipyard_pos_near_oil()
+	if pos != Vector3.ZERO and _force_house_builder(pos):
+		build_building(23, pos)
+
 # 渔船(14)只采石油。_process_line_5 以前只负责造渔船，从没给它派过采集目标，
 # 所以 AI 油田即使有船也永远是 0 石油。这里每轮把空闲渔船派到最近油井。
 func _assign_fishing_boats() -> void:
@@ -5766,6 +5791,7 @@ func _assign_fishing_boats() -> void:
 			entity.gather_at(oil_target)
 
 func _process_line_5():
+	_ensure_shipyard_for_oil()
 	_assign_fishing_boats()
 	var shipyards = []
 	for e in battle.entities.get_children():

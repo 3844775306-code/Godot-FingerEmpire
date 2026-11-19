@@ -59,7 +59,7 @@ func _init() -> void:
 	head.add_child(close_btn)
 
 	var hint := Label.new()
-	hint.text = "成功指令时间线 · 连续3秒无成功时显示近5条失败，资源不足优先 · Q 关闭"
+	hint.text = "成功指令时间线 · 连续3秒无成功时显示近5条失败，资源不足优先；已过滤未解锁/无队列失败 · Q 关闭"
 	hint.add_theme_font_size_override("font_size", 13)
 	hint.add_theme_color_override("font_color", Color(0.68, 0.70, 0.78))
 	root.add_child(hint)
@@ -140,6 +140,9 @@ func _refresh_failures() -> void:
 		var e: Dictionary = fails[i]
 		if float(e.get("time", 0.0)) < last_ok:
 			continue
+		# 未解锁、没有生产队列属于“还没到时候”，不是经济异常，面板不展示。
+		if _is_ignored_failure(e):
+			continue
 		if _is_resource_failure(e):
 			resource_fails.append(e)
 		else:
@@ -167,6 +170,11 @@ func _is_resource_failure(e: Dictionary) -> bool:
 	var reason := String(e.get("reason", ""))
 	return reason.contains("资源") or reason.contains("食物") or reason.contains("木材") \
 			or reason.contains("石料") or reason.contains("金")
+
+func _is_ignored_failure(e: Dictionary) -> bool:
+	var reason := String(e.get("reason", ""))
+	return reason.contains("未解锁") or reason.contains("解锁") \
+			or reason.contains("生产队列") or reason.contains("no_queue")
 
 func _add_fail_row(e: Dictionary) -> void:
 	var t: float = float(e.get("time", 0.0))
