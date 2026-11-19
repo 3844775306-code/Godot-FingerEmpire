@@ -1,8 +1,8 @@
 {
     "major":  4,
     "minor":  2,
-    "patch":  6,
-    "pending":  8,
-    "last_bump_commit":  "9a898f99377bbabcb6c1b4f9dfa090da811f4c6f",
+    "patch":  7,
+    "pending":  0,
+    "last_bump_commit":  "caa638a71fdab44d1291bf38d4443d834bdb3bc9",
     "last_bump_date":  "2026-11-19"
 }
