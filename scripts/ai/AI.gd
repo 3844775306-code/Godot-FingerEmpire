@@ -1896,6 +1896,49 @@ func stall_stats() -> Dictionary:
 		out[str(k)] = stat_stall[k].duplicate()
 	return {"waste": out, "no_builder": stat_stall_no_builder, "still_waiting": stat_stall_still_waiting}
 
+# 开局石矿仓库：在主城最近的石矿旁先造一座仓库，缩短农民运石距离。
+var _stone_warehouse_done: bool = false
+
+func _ensure_stone_warehouse() -> bool:
+	if _stone_warehouse_done or battle == null:
+		return false
+	if float(battle.game_time) > 240.0:
+		return false
+	var castle = get_peer_castle(my_peer_id)
+	if castle == null or not is_instance_valid(castle):
+		return false
+	# 找离主城最近的石矿（60 米内）
+	var stone_node = null
+	var best_d: float = 60.0 * 60.0
+	for e in battle.entities.get_children():
+		if not (e is WorldResource) or e.health <= 0:
+			continue
+		if String(e.resource_type) != "stone":
+			continue
+		var d: float = e.global_position.distance_squared_to(castle.global_position)
+		if d < best_d:
+			best_d = d
+			stone_node = e
+	if stone_node == null:
+		_stone_warehouse_done = true   # 附近没有石矿，放弃
+		return false
+	# 该石矿旁已经有仓库就不重复建
+	for b in _cached_buildings():
+		if b is Building and is_instance_valid(b) and entity_belongs_to_me(b) \
+				and int(b.entity_id) == 22 and float(b.build_timer) <= 0.0 \
+				and b.global_position.distance_to(stone_node.global_position) <= 18.0:
+			_stone_warehouse_done = true
+			return false
+	if not can_afford_building(22) or not _ai_can_build(22):
+		return false
+	var pos: Vector3 = find_valid_build_position(stone_node.global_position, 22)
+	if pos == Vector3.ZERO or pos.distance_to(stone_node.global_position) > 16.0:
+		return false
+	if build_building(22, pos):
+		_stone_warehouse_done = true
+		return true
+	return false
+
 func _ensure_stalled_site_builders() -> void:
 	if battle == null or not battle.has_method("assign_builders"):
 		return
@@ -2728,9 +2771,16 @@ func _castle_stone_guard() -> int:
 	var need: Dictionary = castle.get_upgrade_cost()
 	return int(need.get("stone", 0))
 
+# 2.5 分钟（150 秒）前的"主城优先期"：石头只允许花在主城升级、民居、以及
+# 石矿旁的仓库（开局仓库用来缩短运石距离）。其余建造一律推迟。
+const CASTLE_STONE_PRIORITY_SECONDS: float = 150.0
+
 func _castle_guard_blocks(cost: Dictionary, building_id: int) -> bool:
 	if int(building_id) in [20, 28]:
 		return false
+	if battle != null and float(battle.game_time) < CASTLE_STONE_PRIORITY_SECONDS \
+			and int(building_id) != 22 and int(cost.get("stone", 0)) > 0:
+		return true
 	var guard: int = _castle_stone_guard()
 	if guard <= 0:
 		return false
@@ -3325,6 +3375,8 @@ func _decide_stage_4() -> void:
 # A6：决策阶段 5
 func _decide_stage_5() -> void:
 	_update_resource_pressure(_last_delta)
+	# 最先补"石矿旁仓库"：它决定前期采石效率，也是 2.5 分钟主城升级的钱袋子。
+	_ensure_stone_warehouse()
 	# 先保证兵营，再补民居：否则建造请求会被一堆民居/城墙占满，
 	# 出现“资源满仓、12 农民、5 分钟 0 兵营”的停摆。
 	_ensure_military_producer_quota()
