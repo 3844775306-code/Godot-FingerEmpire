@@ -77,7 +77,6 @@ func allocate() -> void:
 	var workers: Array = _live_workers()
 	ai.desired_worker_count = _worker_target_count()
 	_recover_stuck_gatherers(workers)
-	_ensure_stone_coverage(workers)
 	_trim_excess_builders(workers)
 
 	# 食物/稀缺资源救急仍然复用旧实现，第 3 阶段再收编。
@@ -178,34 +177,15 @@ func _recover_stuck_gatherers(workers: Array) -> void:
 			_no_path_streak.erase(uid)
 	_last_no_path_workers = no_path
 
-# 石头低于 25% 且没有任何农民锁定石矿时，强制补一个人。
-# 这解决“地图上明明有少量石矿，但配额重排没轮到、统计一直显示 0 人”的盲区。
-func _ensure_stone_coverage(workers: Array) -> void:
-	if ai == null or ai.battle == null or float(_ctx.game_time()) < 10.0:
-		return
-	if _ctx.resource_ratio("stone") >= 0.25 or int(_gather_target_counts().get("stone", 0)) > 0:
-		return
-	for w in workers:
-		if not is_instance_valid(w) or w.health <= 0:
-			continue
-		if w.has_meta("ai_dedicated_builder"):
-			continue
-		if _ctx.worker_is_fleeing(w) or _is_garrisoned(w):
-			continue
-		if String(w.current_order) == "build" or _builder_reservations.has(w.get_instance_id()):
-			continue
-		var target = _ctx.find_best_resource_for_worker(w, {"stone": 100})
-		if target != null:
-			w.gather_at(target)
-			return
-
 func _trim_excess_builders(workers: Array) -> void:
-	var cap: int = clampi(int(ceil(float(workers.size()) * 0.35)), 2, 5)
+	var cap: int = clampi(int(ceil(float(workers.size()) * 0.25)), 2, 4)
 	var building_workers: Array = []
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
 			continue
-		if String(w.current_order) == "build":
+		var tgt = w.current_target
+		var on_build_target: bool = tgt is Building and tgt.build_timer > 0.0
+		if String(w.current_order) == "build" or on_build_target:
 			building_workers.append(w)
 	if building_workers.size() <= cap:
 		return
@@ -231,8 +211,8 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 		return null
 	_sync_roster()
 	_release_finished_builders()
-	var build_workers: int = _count_build_orders()
-	var builder_cap: int = maxi(2, int(ceil(float(_workers.size()) * 0.35)))
+	var build_workers: int = maxi(_count_build_orders(), _builder_reservations.size())
+	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.25)), 2, 4)
 	if build_workers >= builder_cap and (not critical or build_workers >= builder_cap + 2):
 		return null
 	var now: float = float(_ctx.game_time())
@@ -919,4 +899,5 @@ func _now() -> float:
 
 func set_ports(p) -> void:
 	_ports = p
+
 

@@ -1776,10 +1776,13 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 		builder = battle.find_nearest_idle_builder(my_team, my_peer_id, pos, 60.0) \
 				if battle.has_method("find_nearest_idle_builder") else null
 	if builder == null:
-		if _worker_director != null and not _worker_director.is_processing_build_request():
-			_worker_director.request_build(building_id, pos, facing,
-					building_id in [21, 28] or _base_under_attack(), "build")
-		_last_build_reject = "没有可用建造农民"
+		if _worker_director != null:
+			if not _worker_director.is_processing_build_request():
+				_worker_director.request_build(building_id, pos, facing,
+						building_id in [21, 28] or _base_under_attack(), "build")
+			_last_build_reject = "已排队等待建筑农民"
+		else:
+			_last_build_reject = "没有可用建造农民"
 		return false
 	# 农民脚下到建造点没有陆路（被水隔开）时，不要先拍一个永远修不完的地基：
 	# 让渡水模块从农民所在岸边规划短桥，桥修通后 AI 的下一次建造会自然成功。
@@ -2533,6 +2536,8 @@ func _update_economy_metrics(delta: float) -> void:
 		"gathered": gathered_now - _econ_metric_gathered_start,
 		# 实时采集速度：最近 10 秒平均每秒采集量。
 		"gather_rate": live_gather,
+		"failure_counts": battle.get_ai_failure_counts(my_peer_id, my_team) \
+				if battle.has_method("get_ai_failure_counts") else {},
 	}
 
 func get_economy_metrics() -> Dictionary:
@@ -6534,9 +6539,12 @@ func update_debug_label():
 	_eco_rtl.text = worker_summary + "\n" + ("[color=#a39a8e](无经济单位)[/color]" if eco_lines.is_empty() else " ".join(eco_lines))
 	var em: Dictionary = get_economy_metrics()
 	if not em.is_empty():
-		_eco_rtl.text += "\n[color=#8fc4e8]📊 溢出%d ｜ 紧张%.0f%% ｜ 转化%.2f/s ｜ 采集%.2f/s[/color]" % [
+		var fail_total: int = 0
+		for _fk in (em.get("failure_counts", {}) as Dictionary).values():
+			fail_total += int(_fk)
+		_eco_rtl.text += "\n[color=#8fc4e8]📊 溢出%d ｜ 紧张%.0f%% ｜ 转化%.2f/s ｜ 采集%.2f/s ｜ 失败%d[/color]" % [
 			int(em.get("overflow", 0)), float(em.get("tension_rate", 0.0)) * 100.0,
-			float(em.get("conversion_rate", 0.0)), float(em.get("gather_rate", 0.0))]
+			float(em.get("conversion_rate", 0.0)), float(em.get("gather_rate", 0.0)), fail_total]
 	if _eco_title: _eco_title.text = "[color=#7cc4ff]▸ 💰 经济 %d[/color]" % eco_total
 
 	var mil_units = [[11,"步"],[12,"弓"],[13,"战船"],[15,"骑"],[16,"炮"],[17,"投石"],[18,"攻城"],[19,"侦察"],

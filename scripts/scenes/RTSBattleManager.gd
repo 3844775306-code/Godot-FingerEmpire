@@ -150,6 +150,8 @@ var winner_team: int = -1
 const AI_COMMAND_LOG_MAX: int = 300
 var ai_command_log: Array = []
 var ai_failed_command_log: Array = []
+# 失败原因计数（用于经济/指令指标；只计实际加入失败日志的事件）
+var ai_failure_reason_counts: Dictionary = {}
 # 每个 AI 每个动作（build:id/upgrade:id/produce:unit）的最近一次调用记录。
 var ai_last_actions: Dictionary = {}
 var last_ai_command_time: float = 0.0
@@ -201,6 +203,8 @@ func log_ai_failed_command(peer: int, team: int, kind: String, label: String, re
 		"time": float(game_time), "peer": peer, "team": team,
 		"kind": kind, "label": label, "reason": reason,
 	})
+	var count_key := "p:%d:%s" % [peer, reason]
+	ai_failure_reason_counts[count_key] = int(ai_failure_reason_counts.get(count_key, 0)) + 1
 	while ai_failed_command_log.size() > 120:
 		ai_failed_command_log.pop_front()
 
@@ -209,6 +213,14 @@ func get_ai_command_log() -> Array:
 
 func get_ai_failed_commands() -> Array:
 	return ai_failed_command_log.duplicate()
+
+func get_ai_failure_counts(peer: int, team: int) -> Dictionary:
+	var prefix := "p:%d:" % peer
+	var out: Dictionary = {}
+	for key in ai_failure_reason_counts:
+		if String(key).begins_with(prefix):
+			out[String(key).substr(prefix.length())] = int(ai_failure_reason_counts[key])
+	return out
 
 func get_last_ai_command_time() -> float:
 	return last_ai_command_time
