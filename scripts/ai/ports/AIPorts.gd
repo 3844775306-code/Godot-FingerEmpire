@@ -134,6 +134,11 @@ class CommandPort:
 	func has_claim(unit) -> bool:
 		return bool(_ai._unit_has_claim(unit)) if _ai != null else false
 
+	func source_of(unit) -> String:
+		if _ai == null or unit == null or _ai._ledger == null:
+			return ""
+		return String(_ai._ledger.source_of(unit.get_instance_id()))
+
 	func role_of(unit) -> int:
 		return int(_ai._director_role_of(unit)) if _ai != null and _ai.has_method("_director_role_of") else -1
 

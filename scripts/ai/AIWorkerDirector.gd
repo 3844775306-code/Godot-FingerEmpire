@@ -43,8 +43,6 @@ var _build_requests: Dictionary = {}
 var _processing_build_request: bool = false
 const BUILD_REQUEST_TTL: float = 30.0
 const BUILD_REQUEST_TRIES: int = 3
-# 专职工匠：在 15 个采集农民之外额外养 5 个，只负责建造/修理，不去采集。
-const DEDICATED_BUILDERS: int = 5
 # 每次重排最多改派 2 人：一次把 10 个农民全部换资源会导致现场像“集体抖动”，
 # 而且下个采样点库存变化后配额又会反向跳。
 const REBALANCE_MOVES_PER_TICK: int = 2
@@ -255,7 +253,9 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 		if String(w.current_order) == "build":
 			continue
 		if _ports.command.has_claim(w):
-			continue
+			# 农民自己的采集/建造占用不是敌对占用，允许建造请求临时接管。
+			if String(_ports.command.source_of(w)) != "worker":
+				continue
 		var order: String = String(w.current_order)
 		var work_id: int = int(w.get("_work_target_id"))
 		var priority: int = 99
@@ -490,37 +490,6 @@ func _sync_roster() -> void:
 			"target": _target_desc(entity.current_target),
 			"pos": entity.global_position,
 		}
-	# 超过 15 个采集农民后，多出来的人逐步转为专职工匠，最多 5 个。
-	var dedicated: int = 0
-	for uid in seen:
-		if seen[uid]["unit"].has_meta("ai_dedicated_builder"):
-			dedicated += 1
-	if seen.size() > _worker_target_count() and dedicated < DEDICATED_BUILDERS:
-		var candidates: Array = []
-		for uid in seen:
-			var w = seen[uid]["unit"]
-			if w.has_meta("ai_dedicated_builder"):
-				continue
-			if w.current_target == null and (String(w.current_order) == "" or String(w.current_order) == "idle"):
-				candidates.append(w)
-		for uid in seen:
-			if candidates.size() >= DEDICATED_BUILDERS - dedicated:
-				break
-			var w2 = seen[uid]["unit"]
-			if not w2.has_meta("ai_dedicated_builder") and not candidates.has(w2):
-				candidates.append(w2)
-		for w3 in candidates:
-			if seen.size() <= _worker_target_count() or dedicated >= DEDICATED_BUILDERS:
-				break
-			w3.set_meta("ai_dedicated_builder", true)
-			# 转为专职工匠后立即停止采集，避免继续占着资源点。
-			if w3.current_target is WorldResource:
-				w3.current_order = ""
-				w3.current_target = null
-				w3._work_target_id = -1
-				if w3.has_method("stop_movement"):
-					w3.stop_movement()
-			dedicated += 1
 	_workers = seen
 
 func _classify(worker, now: float) -> int:
@@ -645,7 +614,7 @@ func _count_queued_workers() -> int:
 	return total
 
 func _worker_total_target() -> int:
-	return _worker_target_count() + DEDICATED_BUILDERS
+	return _worker_target_count()
 
 func _count_dedicated_builders(workers: Array = []) -> int:
 	var arr: Array = workers if not workers.is_empty() else _live_workers()

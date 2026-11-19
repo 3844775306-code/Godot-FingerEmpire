@@ -1791,6 +1791,12 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 			_worker_director.release_builder(builder, "no_path")
 		return false
 	var cost = cfg.get("cost", {})
+	var missing: String = _missing_cost_text(cost)
+	if missing != "":
+		if _worker_director != null:
+			_worker_director.release_builder(builder, "cost")
+		_last_build_reject = "资源不足：" + missing
+		return false
 	if _research_age_reserve_active() and building_id != 28 and not (building_id == 22 and _resource_overflow()) \
 			and not _can_pay_with_reserve(cost, _research_age_reserve_cost()):
 		if _worker_director != null:
@@ -2789,6 +2795,15 @@ func _can_afford_building_raw(building_id: int) -> bool:
 		if int(res.get(k, 0)) < int(cost[k]):
 			return false
 	return true
+
+func _missing_cost_text(cost: Dictionary) -> String:
+	var res: Dictionary = _get_resources()
+	var names: Dictionary = {"gold": "金", "wood": "木", "stone": "石", "food": "食物", "oil": "油"}
+	var out: Array = []
+	for k in cost:
+		if int(res.get(k, 0)) < int(cost[k]):
+			out.append(String(names.get(k, k)))
+	return "/".join(out)
 
 # 攻城车间要求主城3级；中期资源常被兵营/升级吃掉，导致迟迟不建。
 # 主城3级后只要资源够就优先补一座，之后再继续补民居/科技。
@@ -7104,4 +7119,3 @@ func get_situation_summary() -> Dictionary:
 	d["pipeline"] = _pipeline.debug_snapshot()
 	d["shore"] = {"blocked_moves": _land_blocked_moves, "unstick": _shore_stuck_fixes}
 	return d
-
