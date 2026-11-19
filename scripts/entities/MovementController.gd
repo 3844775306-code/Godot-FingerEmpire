@@ -67,7 +67,7 @@ var _cliff_block_streak: int = 0
 # “排队→超时失败→换目标/重发→继续排队”，永远拿不到路径。
 # 现在排队超过这个时间就强制放行一次（忽略普通 A* 配额），
 # 真正算不出路径才由 _apply_path 写入失败标记，交给 Army 的换目标/拆墙兜底。
-const PENDING_PATH_URGENT_MS: int = 1200
+const PENDING_PATH_URGENT_MS: int = 600
 # 状态层偶发漏发路径请求时的兜底：没有路径、没有排队、也没有失败标记，
 # 但目标仍很远，隔一段时间主动补一次请求，避免单位永久停在“移动中但无路径”。
 const NO_PATH_REISSUE_INTERVAL_MS: int = 1200

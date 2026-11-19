@@ -324,15 +324,15 @@ var _building_cells: Dictionary = {}  # Vector2i -> Array[Building]，仅供碰�
 # 单次就可能吃掉几毫秒，队列会长期停在几十甚至上百个。这里把基础预算再放宽
 # 到 32ms/64 个请求，并按当前排队量逐级加码（最多 44ms/88 个），让队尾能
 # 在几帧内被消化；时间预算仍按实际计算耗时截断，不会真的把整帧跑满。
-const ASTAR_REQUESTS_PER_FRAME: int = 64
-const ASTAR_TIME_BUDGET_USEC: int = 32000
+const ASTAR_REQUESTS_PER_FRAME: int = 96
+const ASTAR_TIME_BUDGET_USEC: int = 48000
 # 给“已经因为预算不足排队过”的请求预留配额。新请求最多用 44 个名额/22ms，
 # 剩余 20 个名额/10ms 留给 pending 重试，避免新移动命令长期压住已排队单位。
-const ASTAR_RETRY_RESERVE_REQUESTS: int = 20
-const ASTAR_RETRY_RESERVE_USEC: int = 10000
+const ASTAR_RETRY_RESERVE_REQUESTS: int = 32
+const ASTAR_RETRY_RESERVE_USEC: int = 16000
 # 排队单位超过这个数量时进入“泄洪”模式：新请求少放行，把预算让给
 # 已经排队的单位；否则不断到来的新移动命令会把队尾永远压在后面。
-const ASTAR_BACKLOG_PRESSURE: int = 30
+const ASTAR_BACKLOG_PRESSURE: int = 18
 # 排队量每达到一档，额外增加的名额/耗时；最多加 3 档。
 const ASTAR_BACKLOG_STEP: int = 30
 const ASTAR_BACKLOG_MAX_BOOST: int = 3
@@ -342,7 +342,7 @@ const ASTAR_BOOST_USEC: int = 4000
 # 不断插队，队尾可能几秒都轮不到，最后触发 pending 超时→判失败→重发，
 # 形成“永远在排队、永远没路径”的循环。给等过头的请求一条强制通道：
 # 不受普通名额限制，但每帧最多放行几个，避免一次性把所有长路径都算完造成卡顿。
-const ASTAR_FORCE_REQUESTS_PER_FRAME: int = 3
+const ASTAR_FORCE_REQUESTS_PER_FRAME: int = 8
 var _astar_budget_frame: int = -1
 var _astar_budget_count: int = 0
 var _astar_budget_usec: int = 0
@@ -502,11 +502,11 @@ func reserve_astar_request(is_retry: bool = false, force: bool = false) -> bool:
 func _astar_frame_budget_usec() -> int:
 	var total: int = _all_entities.size()
 	if total >= 420:
-		return 10000
-	if total >= 300:
 		return 14000
+	if total >= 300:
+		return 18000
 	if total >= 180:
-		return 20000
+		return 26000
 	return ASTAR_TIME_BUDGET_USEC
 
 # 每次真正进入 A* 计算时调用（包括不走预算的 recalculate 直算）。
@@ -523,6 +523,9 @@ func _tick_astar_stats() -> void:
 	if now_ms - _astar_stats_window_ms < 1000:
 		return
 	_astar_peak_calls_per_sec = maxi(_astar_peak_calls_per_sec, _astar_calls_window)
+	# 之前没有调用方刷新 pending 估计，导致 reserve_astar_request 永远拿不到
+	# 积压数，backlog boost/retry reserve 从不生效。每秒刷新一次。
+	get_moving_no_path_stats()
 	_astar_calls_window = 0
 	_astar_stats_window_ms = now_ms
 
@@ -8448,3 +8451,5 @@ func ui_research_set_auto(config: Dictionary) -> Dictionary:
 
 func ui_research_available() -> bool:
 	return is_research_mode()
+
+

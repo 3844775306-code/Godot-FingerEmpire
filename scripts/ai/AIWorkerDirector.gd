@@ -207,6 +207,11 @@ func _recover_stationary_workers(workers: Array) -> void:
 		elif order in ["build", "repair"] and tgt is Building:
 			active = d <= 2.8 and (tgt.build_timer > 0.0 or tgt.health < tgt.max_health)
 		var mv = w.get("_movement")
+		# 正在排队等 A* 不是“卡住”；如果这时释放任务，会立刻重发新寻路请求，
+		# 形成 path_pending → 重派 → 更多 pending 的恶性循环。
+		if mv != null and bool(mv._pending_path):
+			_stationary_work_streak.erase(uid)
+			continue
 		var speed: float = w.velocity.length() if w is CharacterBody3D else 0.0
 		if active or speed >= 0.2:
 			_stationary_work_streak.erase(uid)
@@ -721,7 +726,11 @@ func _worker_floor_count() -> int:
 
 # 空闲农民必须有采集目标；已经采着的农民不重排，避免每 3 秒目标抖动。
 func _assign_idle(workers: Array) -> void:
+	# 每轮最多派 4 个空闲农民，避免所有农民同一帧集中请求 A* 打爆寻路队列。
+	var assigned: int = 0
 	for w in workers:
+		if assigned >= 4:
+			break
 		if not is_instance_valid(w) or w.health <= 0:
 			continue
 		if w.has_meta("ai_dedicated_builder"):
@@ -744,6 +753,7 @@ func _assign_idle(workers: Array) -> void:
 				target = _ctx.find_best_resource_for_worker(w, weights)
 			if target != null:
 				w.gather_at(target)
+				assigned += 1
 
 func _pick_quota_resource(worker) -> WorldResource:
 	if _last_gather_quota.is_empty() or worker == null:
@@ -1005,6 +1015,8 @@ func _now() -> float:
 
 func set_ports(p) -> void:
 	_ports = p
+
+
 
 
 
