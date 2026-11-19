@@ -220,6 +220,7 @@ func _run_seed(seed_id: int) -> void:
 	_write_seed_csv(seed_id, rows)
 	_dump_buildings(seed_id)
 	_dump_armies(seed_id, ais)
+	_dump_build_stats(seed_id, ais)
 	var summary: Dictionary = _summarize(seed_id, rows, end_reason, ais.size())
 	_summaries.append(summary)
 	print("[SELFPLAY] seed=%d done reason=%s samples=%d wall=%.1fs" % [
@@ -317,7 +318,7 @@ func _peer_row(ai) -> Dictionary:
 	var _pop: Dictionary = ai._get_population() if ai.has_method("_get_population") else {}
 	row["pop_cur"] = int(_pop.get("current", 0))
 	row["pop_max"] = int(_pop.get("max", 0))
-	var _bs: Dictionary = ai.build_stats() if ai.has_method("build_stats") else {}
+	var _bs: Dictionary = ai.place_stats() if ai.has_method("place_stats") else {}
 	row["place_calls"] = int(_bs.get("place_calls", 0))
 	row["place_found"] = int(_bs.get("place_found", 0))
 	row["foundations"] = int(_bs.get("foundations", 0))
@@ -509,6 +510,20 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 				p.store_line(",".join(parts))
 		p.close()
 	return samples_path
+
+func _dump_build_stats(seed_id: int, ais: Array) -> void:
+	# 每 AI 每类建筑的「尝试/成功/失败原因/首次尝试与成功时间/升级次数」。
+	var out: Array = []
+	for ai in ais:
+		if not is_instance_valid(ai):
+			continue
+		var st: Dictionary = ai.build_stats() if ai.has_method("build_stats") else {}
+		out.append({"seed": seed_id, "peer": int(ai.my_peer_id), "t": float(_battle.game_time), "stats": st})
+	var path: String = "%s/build_stats_seed_%d.json" % [_out_root, seed_id]
+	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"seed": seed_id, "peers": out}, "  "))
+		f.close()
 
 func _dump_armies(seed_id: int, ais: Array) -> void:
 	# 对账用：每个 AI 每种兵的「累计产出 / 当前存活 / 队列中 / 首次出现」。

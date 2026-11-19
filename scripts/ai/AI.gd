@@ -1438,6 +1438,24 @@ func _produce_reject_text(code: String) -> String:
 		"": return "资源不足或条件不满足"
 	return "资源不足：" + code
 
+func _inc_build_reject(building_id: int, reason: String) -> void:
+	var key: int = int(building_id)
+	if not stat_build_reject.has(key):
+		stat_build_reject[key] = {}
+	var d: Dictionary = stat_build_reject[key]
+	d[reason] = int(d.get(reason, 0)) + 1
+
+func build_stats() -> Dictionary:
+	return {
+		"try": stat_build_try.duplicate(),
+		"ok": stat_build_ok.duplicate(),
+		"reject": stat_build_reject.duplicate(true),
+		"first_try": stat_build_first_try.duplicate(),
+		"first_ok": stat_build_first_ok.duplicate(),
+		"upgrade_try": stat_upgrade_try.duplicate(),
+		"upgrade_ok": stat_upgrade_ok.duplicate(),
+	}
+
 func _log_ai_failure(kind: String, label: String, reason: String, action_key: String = "") -> void:
 	if battle != null and is_instance_valid(battle) and battle.has_method("log_ai_failed_command"):
 		battle.log_ai_failed_command(my_peer_id, my_team, kind, label, reason, action_key)
@@ -1771,10 +1789,21 @@ func _ladder_support_count(pos: Vector3, radius: float) -> int:
 	return count
 
 func build_building(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
+	var _stat_now: float = float(battle.game_time) if battle != null else 0.0
+	if not stat_build_first_try.has(int(building_id)):
+		stat_build_first_try[int(building_id)] = _stat_now
+	stat_build_try[int(building_id)] = int(stat_build_try.get(int(building_id), 0)) + 1
 	if battle != null and float(_build_retry_at_by_id.get(building_id, 0.0)) > float(battle.game_time):
+		_inc_build_reject(building_id, "retry_backoff")
 		return false
 	_last_build_reject = ""
 	var ok: bool = _build_building_impl(building_id, pos, facing)
+	if ok:
+		stat_build_ok[int(building_id)] = int(stat_build_ok.get(int(building_id), 0)) + 1
+		if not stat_build_first_ok.has(int(building_id)):
+			stat_build_first_ok[int(building_id)] = _stat_now
+	else:
+		_inc_build_reject(building_id, _last_build_reject if _last_build_reject != "" else "silent")
 	if ok:
 		var cfg := EntityDatabase.get_config(building_id)
 		_last_build_reject_by_id.erase(building_id)
@@ -2116,6 +2145,7 @@ func _commit_build(c: Dictionary) -> bool:
 
 
 func upgrade_building(building_id: int):
+	stat_upgrade_try[int(building_id)] = int(stat_upgrade_try.get(int(building_id), 0)) + 1
 	var target = _find_upgrade_target(building_id)
 	if target != null and _commit_upgrade(target, building_id):
 		return
@@ -2144,6 +2174,7 @@ func _find_upgrade_target(building_id: int):
 func _commit_upgrade(entity, building_id: int) -> bool:
 	if not entity.perform_upgrade(battle):
 		return false
+	stat_upgrade_ok[int(building_id)] = int(stat_upgrade_ok.get(int(building_id), 0)) + 1
 	var cfg := EntityDatabase.get_config(building_id)
 	_log_ai_command("升级", "%s Lv%d" % [String(cfg.get("name", building_id)), int(entity.upgrade_level) + 1], "upgrade:%d" % building_id)
 	return true
@@ -3847,6 +3878,15 @@ var stat_place_found: int = 0
 var stat_place_fail: Dictionary = {"map": 0, "terrain": 0, "space": 0, "vision": 0, "threat": 0, "overlap": 0}
 var stat_foundations: int = 0
 # 生产统计：调用次数 / 成功次数 / 各类失败原因（按拒绝码）
+# 每建筑 id 的建造/升级尝试统计：用于回答"是没尝试，还是尝试后被卡住"。
+var stat_build_try: Dictionary = {}          # id -> 次数
+var stat_build_ok: Dictionary = {}           # id -> 成功次数
+var stat_build_reject: Dictionary = {}       # id -> {原因: 次数}
+var stat_build_first_try: Dictionary = {}    # id -> 首次尝试时间
+var stat_build_first_ok: Dictionary = {}     # id -> 首次成功时间
+var stat_upgrade_try: Dictionary = {}        # id -> 升级尝试
+var stat_upgrade_ok: Dictionary = {}         # id -> 升级成功
+
 var stat_produce_calls: int = 0
 var stat_produce_ok: int = 0
 var stat_produce_fail: Dictionary = {}
@@ -3955,7 +3995,7 @@ func produce_stats() -> Dictionary:
 		"pm_skip": stat_pm_skip.duplicate(),
 	}
 
-func build_stats() -> Dictionary:
+func place_stats() -> Dictionary:
 	return {
 		"place_calls": stat_place_calls,
 		"place_found": stat_place_found,
