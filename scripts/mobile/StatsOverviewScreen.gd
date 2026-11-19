@@ -179,6 +179,7 @@ func _detail_scan(bm: Node, owner: int, team: int, peer_id: int) -> Dictionary:
 	var units := {}
 	var buildings := {}
 	var under_construction := 0
+	var workers := {"total": 0, "idle": 0, "building": 0, "gather": {}}
 	for e in bm.get_node("Entities").get_children():
 		if not is_instance_valid(e) or _i(e.get("health")) <= 0:
 			continue
@@ -195,7 +196,36 @@ func _detail_scan(bm: Node, owner: int, team: int, peer_id: int) -> Dictionary:
 		elif e is Army:
 			var uid := _i(e.get("entity_id"))
 			units[uid] = int(units.get(uid, 0)) + 1
-	return {"units": units, "buildings": buildings, "under_construction": under_construction}
+			if uid == 10:
+				workers["total"] = int(workers["total"]) + 1
+				var order := String(e.get("current_order"))
+				var work_id := _i(e.get("_work_target_id"))
+				var rk := _worker_resource_type(e)
+				if order == "build" or work_id != -1:
+					workers["building"] = int(workers["building"]) + 1
+				elif rk != "":
+					var g: Dictionary = workers["gather"]
+					g[rk] = int(g.get(rk, 0)) + 1
+				elif order == "" or order == "idle":
+					workers["idle"] = int(workers["idle"]) + 1
+	return {"units": units, "buildings": buildings, "under_construction": under_construction,
+		"workers": workers}
+
+# 农民当前对应的采集资源；回城交付的农民按 cargo / 上次资源点计算，
+# 这样“采完正在往回走”的农民仍然计入该资源，而不是从统计里消失。
+func _worker_resource_type(e: Node) -> String:
+	var tgt = e.get("current_target")
+	if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
+		return String(tgt.resource_type)
+	var cargo = e.get("cargo")
+	if cargo is Dictionary:
+		for rk in ["gold", "wood", "stone", "food", "oil"]:
+			if int(cargo.get(rk, 0)) > 0:
+				return rk
+	var last = e.get("last_resource_target")
+	if last != null and is_instance_valid(last) and last is WorldResource:
+		return String(last.resource_type)
+	return ""
 
 func _player_report(bm: Node) -> Dictionary:
 	var castle = null
@@ -221,6 +251,7 @@ func _player_report(bm: Node) -> Dictionary:
 		"units": detail["units"],
 		"buildings": detail["buildings"],
 		"under_construction": detail["under_construction"],
+		"workers": detail["workers"],
 		"stats": _final_stats(bm, owner, team),
 	}
 
@@ -258,6 +289,7 @@ func _ai_report(ai: Node, bm: Node) -> Dictionary:
 		"units": detail["units"],
 		"buildings": detail["buildings"],
 		"under_construction": detail["under_construction"],
+		"workers": detail["workers"],
 		"stats": _final_stats(bm, peer, team),
 	}
 
@@ -389,6 +421,18 @@ func _make_card(r: Dictionary) -> PanelContainer:
 		lbl.add_theme_color_override("font_color", UITheme.RESOURCE_COLORS.get(key, Color.WHITE))
 		res_line.add_child(lbl)
 	vb.add_child(res_line)
+
+	# 农民分布：空闲 / 建造 / 各资源采集（含回城交付途中）
+	var ws: Dictionary = r.get("workers", {})
+	var wg: Dictionary = ws.get("gather", {})
+	var worker_line := Label.new()
+	worker_line.text = "🧑‍🌾 %d人  空闲 %d ｜ 建造 %d ｜ 采 金%d 木%d 石%d 食%d 油%d（含返程）" % [
+		int(ws.get("total", 0)), int(ws.get("idle", 0)), int(ws.get("building", 0)),
+		int(wg.get("gold", 0)), int(wg.get("wood", 0)), int(wg.get("stone", 0)),
+		int(wg.get("food", 0)), int(wg.get("oil", 0))]
+	worker_line.add_theme_font_size_override("font_size", UILayout.font_dp(9.0))
+	worker_line.add_theme_color_override("font_color", Color(0.62, 0.88, 0.65))
+	vb.add_child(worker_line)
 
 	# 明细：经济 / 军队 / 建筑
 	var units: Dictionary = r.get("units", {})

@@ -2631,7 +2631,39 @@ func _decide_stage_5() -> void:
 	# 先保证兵营，再补民居：否则建造请求会被一堆民居/城墙占满，
 	# 出现“资源满仓、12 农民、5 分钟 0 兵营”的停摆。
 	_ensure_military_producer_quota()
+	_ensure_early_tower_quota()
 	_ensure_house_quota()
+
+# 开局 15 秒后仍无兵营时，不允许主城升级抢走木材/石料。
+func _early_barracks_needed() -> bool:
+	return battle != null and battle.game_time >= 15.0 and count_building(21) <= 0
+
+func _can_afford_building_raw(building_id: int) -> bool:
+	var cfg = EntityDatabase.get_config(building_id)
+	if cfg.is_empty():
+		return false
+	var res: Dictionary = _get_resources()
+	var cost: Dictionary = cfg.get("cost", {})
+	for k in cost:
+		if int(res.get(k, 0)) < int(cost[k]):
+			return false
+	return true
+
+# 箭塔/炮塔要求主城2级；先各补1座，避免 AI 把石头全拿去升主城。
+func _ensure_early_tower_quota() -> void:
+	if battle == null or _early_barracks_needed():
+		return
+	var castle = get_peer_castle(my_peer_id)
+	if castle == null or castle.upgrade_level < 2:
+		return
+	if count_building(25) + count_building(26) >= 2:
+		return
+	var b_id: int = 25 if count_building(25) <= count_building(26) else 26
+	if not can_afford_building(b_id):
+		return
+	var hp: Vector3 = _find_build_position_near_own(b_id)
+	if hp != Vector3.ZERO and _force_house_builder(hp):
+		build_building(b_id, hp)
 
 
 # A6：决策阶段 6
@@ -4709,6 +4741,8 @@ func _process_line_1():
 	if _trebuchet_reserve_active():
 		return
 	for b_id in wanted_buildings:
+		if b_id == 20 and _early_barracks_needed():
+			continue
 		if _should_build_or_upgrade(b_id) and can_afford_upgrade(b_id):
 			upgrade_building(b_id)
 			
@@ -4727,6 +4761,8 @@ func _priority_upgrade():
 	if _ensure_heavy_siege_tech():
 		return true
 	if _trebuchet_reserve_active():
+		return false
+	if _early_barracks_needed():
 		return false
 	var castle = get_peer_castle(my_peer_id)
 	if not castle: return false
@@ -4748,6 +4784,8 @@ func _process_line_upgrade():
 	if _trebuchet_reserve_active():
 		return
 	for b_id in wanted_buildings:
+		if b_id == 20 and _early_barracks_needed():
+			continue
 		if _should_build_or_upgrade(b_id) and can_afford_upgrade(b_id):
 			upgrade_building(b_id)
 
@@ -5049,6 +5087,8 @@ func _upgrade_any_affordable_building() -> bool:
 		# 仓库升级只把上限继续抬高；平时泄压优先军营/民居/塔，但资源已经溢出时
 		# 升级仓库正是最直接的“把资源转成上限”手段。
 		if entity.entity_id == 22 and not _resource_overflow():
+			continue
+		if entity.entity_id == 20 and _early_barracks_needed():
 			continue
 		if not entity.can_upgrade():
 			continue
@@ -5511,7 +5551,11 @@ func _ensure_house_quota() -> void:
 func _ensure_military_producer_quota() -> void:
 	if battle == null or count_building(21) >= 2:
 		return
-	if not can_afford_building(21):
+	# 第一座兵营不能被升级/科技预留挡住：只要裸资源够就建。
+	if count_building(21) <= 0:
+		if not _can_afford_building_raw(21):
+			return
+	elif not can_afford_building(21):
 		return
 	var hp: Vector3 = _find_build_position_near_own(21)
 	if hp != Vector3.ZERO and _force_house_builder(hp):
@@ -6092,6 +6136,20 @@ func _find_water_patrol_point(near_pos: Vector3) -> Vector3:
 
 
 # ═══ Debug panel ═══
+func _ai_worker_resource_type(e) -> String:
+	var tgt = e.get("current_target")
+	if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
+		return String(tgt.resource_type)
+	var cargo = e.get("cargo")
+	if cargo is Dictionary:
+		for rk in ["gold", "wood", "stone", "food", "oil"]:
+			if int(cargo.get(rk, 0)) > 0:
+				return rk
+	var last = e.get("last_resource_target")
+	if last != null and is_instance_valid(last) and last is WorldResource:
+		return String(last.resource_type)
+	return ""
+
 func update_debug_label():
 	if not debug_panel: return
 	if _title_rtl:
@@ -6111,6 +6169,9 @@ func update_debug_label():
 	var gather_counts_by_res: Dictionary = {}
 	var hunt_count: int = 0
 	var repair_active: int = 0
+	var worker_total: int = 0
+	var worker_idle: int = 0
+	var worker_building: int = 0
 	for entity in battle.entities.get_children():
 		if not (entity is GameEntity) or entity.health <= 0:
 			continue
@@ -6121,10 +6182,21 @@ func update_debug_label():
 		if entity is Army:
 			var uid := int(entity.entity_id)
 			own_unit_counts[uid] = int(own_unit_counts.get(uid, 0)) + 1
-			if entity.entity_id in [10, 14] and entity.current_order in ["gather", "deliver"]:
-				var gather_target = entity.current_target
-				if is_instance_valid(gather_target) and gather_target is WorldResource:
-					gather_counts_by_res[gather_target.resource_type] = int(gather_counts_by_res.get(gather_target.resource_type, 0)) + 1
+			if uid == 10:
+				worker_total += 1
+				var order := String(entity.current_order)
+				var work_id := int(entity.get("_work_target_id"))
+				var rk := _ai_worker_resource_type(entity)
+				if order == "build" or work_id != -1:
+					worker_building += 1
+				elif rk != "":
+					gather_counts_by_res[rk] = int(gather_counts_by_res.get(rk, 0)) + 1
+				elif order == "" or order == "idle":
+					worker_idle += 1
+			elif uid == 14:
+				var rk2 := _ai_worker_resource_type(entity)
+				if rk2 != "":
+					gather_counts_by_res[rk2] = int(gather_counts_by_res.get(rk2, 0)) + 1
 			if _hunt_target and is_instance_valid(_hunt_target) and entity.current_target == _hunt_target:
 				hunt_count += 1
 		elif entity is Building and entity.build_timer <= 0:
@@ -6180,7 +6252,12 @@ func update_debug_label():
 		var cnt = int(own_unit_counts.get(u[0], 0))
 		eco_total += cnt
 		if cnt > 0: eco_lines.append("[color=#9fd6a4]%s%s[/color]:[color=white]%d[/color]" % [UITheme.entity_emoji(u[0], 2), u[1], cnt])
-	_eco_rtl.text = "[color=#a39a8e](无经济单位)[/color]" if eco_lines.is_empty() else " ".join(eco_lines)
+	var worker_summary := "[color=#9fd6a4]🧑‍🌾 %d人 空闲%d ｜ 建造%d ｜ 采 金%d 木%d 石%d 食%d 油%d（含返程）[/color]" % [
+		worker_total, worker_idle, worker_building,
+		int(gather_counts_by_res.get("gold", 0)), int(gather_counts_by_res.get("wood", 0)),
+		int(gather_counts_by_res.get("stone", 0)), int(gather_counts_by_res.get("food", 0)),
+		int(gather_counts_by_res.get("oil", 0))]
+	_eco_rtl.text = worker_summary + "\n" + ("[color=#a39a8e](无经济单位)[/color]" if eco_lines.is_empty() else " ".join(eco_lines))
 	if _eco_title: _eco_title.text = "[color=#7cc4ff]▸ 💰 经济 %d[/color]" % eco_total
 
 	var mil_units = [[11,"步"],[12,"弓"],[13,"战船"],[15,"骑"],[16,"炮"],[17,"投石"],[18,"攻城"],[19,"侦察"],

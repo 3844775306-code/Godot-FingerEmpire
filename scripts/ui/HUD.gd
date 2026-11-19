@@ -34,6 +34,10 @@ var res_income: Dictionary = {}
 var income_rate: Dictionary = {}
 # 各资源采集人数（每帧刷新，移动端资源胶囊展开时读取）
 var gather_counts: Dictionary = {"gold": 0, "wood": 0, "stone": 0, "food": 0, "oil": 0}
+# 农民任务分布（国家统计面板显示；采集数含回城交付途中）
+var worker_total_count: int = 0
+var worker_idle_count: int = 0
+var worker_build_count: int = 0
 var minimap_timer: float = 0.0
 var _minimap_fog_version: int = -1
 
@@ -564,6 +568,20 @@ func _make_stats_section(title: String) -> RichTextLabel:
 	r.add_theme_font_size_override("font_size", 15)
 	return r
 
+func _hud_worker_resource_type(e: Node) -> String:
+	var tgt = e.get("current_target")
+	if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
+		return String(tgt.resource_type)
+	var cargo = e.get("cargo")
+	if cargo is Dictionary:
+		for rk in ["gold", "wood", "stone", "food", "oil"]:
+			if int(cargo.get(rk, 0)) > 0:
+				return rk
+	var last = e.get("last_resource_target")
+	if last != null and is_instance_valid(last) and last is WorldResource:
+		return String(last.resource_type)
+	return ""
+
 func _update_unit_stats():
 	if not unit_stats_panel or not unit_stats_visible:
 		return
@@ -617,16 +635,32 @@ func _update_unit_stats():
 	if _stats_capsule and _stats_capsule.visible:
 		_update_stats_capsule(res, lim, pop, max_pop)
 
-	# 各资源采集人数 + 增长速率
+	# 各资源采集人数 + 增长速率（含采完正在回城交付的农民）
 	gather_counts = {"gold": 0, "wood": 0, "stone": 0, "food": 0, "oil": 0}
+	worker_total_count = 0
+	worker_idle_count = 0
+	worker_build_count = 0
 	for entity in bm.entities.get_children():
-		if entity is Army and entity.health > 0 and bm.is_local_player_owned(entity.owner_peer_id, entity.team):
-			if entity.entity_id in [10, 14] and entity.current_order in ["gather", "deliver"]:
-				var tgt = entity.current_target
-				if is_instance_valid(tgt) and tgt is WorldResource:
-					var rt: String = tgt.resource_type
-					if gather_counts.has(rt):
-						gather_counts[rt] += 1
+		if not (entity is Army) or entity.health <= 0:
+			continue
+		if not bm.is_local_player_owned(entity.owner_peer_id, entity.team):
+			continue
+		if entity.entity_id == 10:
+			worker_total_count += 1
+			var order := String(entity.current_order)
+			var work_id := int(entity.get("_work_target_id"))
+			var rk := _hud_worker_resource_type(entity)
+			if order == "build" or work_id != -1:
+				worker_build_count += 1
+			elif rk != "":
+				if gather_counts.has(rk):
+					gather_counts[rk] += 1
+			elif order == "" or order == "idle":
+				worker_idle_count += 1
+		elif entity.entity_id == 14:
+			var rk2 := _hud_worker_resource_type(entity)
+			if gather_counts.has(rk2):
+				gather_counts[rk2] += 1
 	if res_snapshot.is_empty():
 		res_snapshot = res.duplicate()
 	else:
@@ -718,7 +752,12 @@ func _update_unit_stats():
 			eco_lines.append("[color=#8c8]%s %s[/color]:[color=white]%d[/color]" % [UITheme.entity_emoji(uid, 2), name, cnt])
 	if _stats_eco_title:
 		_stats_eco_title.text = "[color=#5af]▸ 💰 经济 %d[/color]" % eco_total
-	_stats_eco_rtl.text = "[color=gray](无经济单位)[/color]" if eco_lines.is_empty() else " ".join(eco_lines)
+	var worker_summary := "[color=#9fd6a4]🧑‍🌾 %d人  空闲 %d ｜ 建造 %d ｜ 采 金%d 木%d 石%d 食%d 油%d（含返程）[/color]" % [
+		worker_total_count, worker_idle_count, worker_build_count,
+		int(gather_counts.get("gold", 0)), int(gather_counts.get("wood", 0)),
+		int(gather_counts.get("stone", 0)), int(gather_counts.get("food", 0)),
+		int(gather_counts.get("oil", 0))]
+	_stats_eco_rtl.text = worker_summary + "\n" + ("[color=gray](无经济单位)[/color]" if eco_lines.is_empty() else " ".join(eco_lines))
 
 	var military_lines = []
 	for uid in military_ids:
