@@ -3525,48 +3525,91 @@ func _diplo_send_tribute(ally: int):
 		_diplo_last_tribute_time = battle.game_time
 
 func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
+	# 网格扫描（离中心由近到远），替代原来的"随机 12 角度 × 10 距离"：
+	# 随机采样在基地贴边/贴水时大量落点无效，实测 80% 落点失败是"图外/水面"，
+	# 明明周围有空间却一直判"没有合法位置"。网格扫描保证半径内有空地就能找到。
+	#
+	# 性能：把"视野/间距/地形"都用一次快照数组做距离比较，只在候选点通过前三个
+	# 便宜条件后才调用昂贵的 _enemy_army_within / _can_place_ai_building；
+	# 单次调用上限 60 个候选点（约 1~2ms），避免每帧扫描拖高帧耗。
 	var cfg = EntityDatabase.get_config(building_id)
-	var radius = cfg.get("body_radius", 1.0)
-	# 3v3/经典大陆的基地更拥挤：原来只搜到 20 米，且每个距离只试 8 个角度，
-	# 常常找不到空位就放弃，导致民居/兵营长期只有 1~4 座。向外扩到 38 米并增加采样。
-	for dist in [3, 5, 8, 12, 16, 20, 26, 32, 38, 46]:
-		for _try in range(12):
-			var test = near_pos + Vector3(cos(SimRandom.randf_range(0, TAU))*dist, 0, sin(SimRandom.randf_range(0, TAU))*dist)
-			# 主城靠地图边缘时，一半候选点会落在图外，白扔尝试次数。
-			# 把候选点夹回地图内再判断，等于把"图外采样"变成"贴边采样"。
-			var _half: float = RTSConfig.MAP_SIZE / 2.0 - 2.0
-			test.x = clampf(test.x, -_half, _half)
-			test.z = clampf(test.z, -_half, _half)
-			var overlap = false
-			# 旧实现每个候选点都全表扫一遍建筑/资源；6×8 个候选点会放大成
-			# 几十次全场扫描。先用空间索引取附近实体，再按同样半径规则判断。
-			var nearby: Array = []
-			if battle.has_method("get_nearby_entities"):
-				nearby = battle.get_nearby_entities(test, float(radius) + 14.0)
-			else:
-				nearby = battle.entities.get_children()
-			for entity in nearby:
-				# 单位会移动，不能因为附近站着农民/士兵就判定无法建造；只避让建筑和资源点
-				if not (entity is Building or entity is WorldResource) or entity.health <= 0: continue
-				if test.distance_to(entity.global_position) < (radius + entity.body_radius + 2.0):
-					overlap = true; break
-			if overlap:
+	var radius: float = maxf(0.5, float(cfg.get("body_radius", 1.0)))
+	var gap: float = 2.0 if _rich_throughput() else 3.0
+	var half: float = RTSConfig.MAP_SIZE / 2.0 - 2.0
+	var buildings: Array = _cached_buildings()
+	var armies: Array = _cached_armies()
+	var offsets: Array = _build_scan_offsets()
+	var checked: int = 0
+	for off in offsets:
+		var test = Vector3(near_pos.x + float(off[1]), 0.0, near_pos.z + float(off[2]))
+		if test.x < -half or test.x > half or test.z < -half or test.z > half:
+			continue
+		var gx: int = int(round(test.x + half))
+		var gz: int = int(round(test.z + half))
+		if battle.get_terrain_at_grid(gx, gz) != 0:
+			continue
+		# 间距：离任何建筑都太近就跳过（真正的相交由 _can_place_ai_building 再判一次）
+		var spaced: bool = true
+		for b in buildings:
+			if not is_instance_valid(b) or b.health <= 0:
 				continue
-			if not _is_valid_build_ground(test):
+			# 城墙(27)不参与这条软间距：墙是首尾相接的连续墙段，若按"半径+2米"的
+			# 净空去躲，一整圈墙会把基地内外各 5 米宽的带状区域全部判成不可建，
+			# 这正是"主基地 25~30 座就到顶"的真正原因。墙与建筑的真实间距
+			# 由 _can_place_ai_building 按 1.6 米判定（允许贴墙收口）。
+			if int(b.entity_id) == 27:
 				continue
-			if not _position_in_own_vision(test):
+			if test.distance_to(b.global_position) < radius + float(b.body_radius) + gap:
+				spaced = false
+				break
+		if not spaced:
+			continue
+		# 视野：必须在我方单位/建筑视野内，否则看不到施工也守不住
+		var in_vision: bool = false
+		for e in armies:
+			if not is_instance_valid(e) or e.health <= 0 or not entity_belongs_to_me(e):
 				continue
-			if _enemy_army_within(test) and not _base_under_attack():
-				continue
-			if not _can_place_ai_building(building_id, test):
-				continue
-			return test
-	# 兜底也要走地形校验；找不到就返回 ZERO 让调用方跳过，绝不能盲目偏移硬塞
-	for dist in [20, 26, 32, 38]:
-		for _fb in range(12):
-			var fp = near_pos + Vector3(cos(SimRandom.randf_range(0, TAU))*dist, 0, sin(SimRandom.randf_range(0, TAU))*dist)
-			if _is_valid_build_ground(fp) and _position_in_own_vision(fp) and (not _enemy_army_within(fp) or _base_under_attack()) and _can_place_ai_building(building_id, fp): return fp
+			if test.distance_to(e.global_position) <= maxf(float(e.vision_range), 1.0):
+				in_vision = true
+				break
+		if not in_vision:
+			for b in buildings:
+				if not is_instance_valid(b) or b.health <= 0 or not entity_belongs_to_me(b):
+					continue
+				if test.distance_to(b.global_position) <= maxf(float(b.vision_range), 1.0):
+					in_vision = true
+					break
+		if not in_vision:
+			continue
+		checked += 1
+		if checked > 60:
+			break
+		if _enemy_army_within(test) and not _base_under_attack():
+			continue
+		if not _can_place_ai_building(building_id, test):
+			continue
+		return test
 	return Vector3.ZERO
+
+# 扫描偏移缓存：step 2.5 米、半径 40 米，共约 800 个点，按距离升序。
+var _scan_offsets_cache: Array = []
+
+func _build_scan_offsets() -> Array:
+	if not _scan_offsets_cache.is_empty():
+		return _scan_offsets_cache
+	var step: float = 2.5
+	var max_r: float = 40.0
+	var n: int = int(max_r / step)
+	for ix in range(-n, n + 1):
+		for iz in range(-n, n + 1):
+			var dx: float = float(ix) * step
+			var dz: float = float(iz) * step
+			var d2: float = dx * dx + dz * dz
+			if d2 > max_r * max_r:
+				continue
+			_scan_offsets_cache.append([d2, dx, dz])
+	_scan_offsets_cache.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	return _scan_offsets_cache
 
 # 基地被压制时，优先把民居/兵营补在敌军来的反方向，而不是继续围着主城
 # 随机找位置。找不到合格背侧点时返回 ZERO，交给普通搜索兜底。
@@ -3639,7 +3682,56 @@ func _find_build_position_near_own(building_id: int) -> Vector3:
 		pos = find_valid_build_position(b.global_position, building_id)
 		if pos != Vector3.ZERO:
 			return pos
+	# A 方案：主基地周围放满了，就去采集区开分基地（前哨）。
+	pos = _find_outpost_position(building_id)
+	if pos != Vector3.ZERO:
+		return pos
 	_log_no_build_position(building_id)
+	return Vector3.ZERO
+
+
+# ── 分基地（前哨）选址 ──
+# 主基地的合法落位有限（城墙圈 + 民居 + 塔 + 仓库大约 25~30 座就到顶），
+# 资源富余时继续建房只能离开主城。这里以"我方正在采集的资源区"为锚点，
+# 在农民身上找一块空地开第二片基地：农民自带视野，能通过视野与可达性校验。
+func _find_outpost_position(building_id: int) -> Vector3:
+	if battle == null:
+		return Vector3.ZERO
+	# 只有常规陆地建筑走分基地；船坞/桥/梯子有自己的选址逻辑。
+	if int(building_id) in [7, 8, 23]:
+		return Vector3.ZERO
+	var castle = get_peer_castle(my_peer_id)
+	if castle == null or not is_instance_valid(castle):
+		return Vector3.ZERO
+	var base: Vector3 = castle.global_position
+	var anchors: Array = []
+	for w in _cached_armies():
+		if not is_instance_valid(w) or w.health <= 0:
+			continue
+		if int(w.entity_id) != 10 or not entity_belongs_to_me(w):
+			continue
+		if String(w.current_order) != "gather":
+			continue
+		var d: float = w.global_position.distance_to(base)
+		if d < 22.0 or d > 95.0:
+			continue
+		anchors.append(w.global_position)
+	if anchors.is_empty():
+		return Vector3.ZERO
+	# 先试最远的采集点（分基地价值最高），最多试 6 个锚点，避免每轮做大量扫描。
+	anchors.sort_custom(func(p1, p2): return p1.distance_squared_to(base) > p2.distance_squared_to(base))
+	var tried: int = 0
+	for anchor in anchors:
+		if tried >= 6:
+			break
+		tried += 1
+		var pos: Vector3 = find_valid_build_position(anchor, building_id)
+		if pos == Vector3.ZERO:
+			continue
+		var d2: float = pos.distance_to(base)
+		if d2 < 22.0 or d2 > 95.0:
+			continue
+		return pos
 	return Vector3.ZERO
 
 func _log_no_build_position(building_id: int) -> void:
@@ -4143,9 +4235,12 @@ func _is_valid_build_ground(world_pos: Vector3) -> bool:
 		nearby = battle.get_nearby_entities(world_pos, 12.0)
 	else:
 		nearby = battle.entities.get_children()
+	# 富资源/测试模式：基地里能放的位置很快见底，把软间距从 3 米收到 2 米；
+	# 真正防止模型重叠的是后面的 _can_place_ai_building（按体积相交判定）。
+	var _gap: float = 2.0 if _rich_throughput() else 3.0
 	for e in nearby:
 		if e is Building and e.team == my_team and e.health > 0:
-			if e.global_position.distance_to(world_pos) < (e.body_radius + 3.0): return false
+			if e.global_position.distance_to(world_pos) < (e.body_radius + _gap): return false
 		if _entity_is_enemy(e):
 			if e.global_position.distance_to(world_pos) < 10.0: return false
 	return true

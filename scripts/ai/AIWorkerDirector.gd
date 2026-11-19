@@ -63,6 +63,7 @@ func tick(delta: float) -> void:
 		return
 	_sync_roster()
 	_release_finished_builders()
+	_ensure_dedicated_builders()
 	_update_flee()
 	if _clock.due("log"):
 		_log_metrics()
@@ -445,6 +446,34 @@ func _release_finished_builders() -> void:
 
 func has_builder_reservation(builder) -> bool:
 	return builder != null and _builder_reservations.has(builder.get_instance_id())
+
+# 测试模式专用：固定一批「专职建造者」。
+# 普通农民建完一处会被派回资源点，下一处工地又要走几十米，实测单座建筑
+# 从开工到完成平均 40 秒以上，大半时间在赶路。专职建造者建完就待在主城附近，
+# 下一处工地几步就到，能把建造速度直接拉起来。
+func _ensure_dedicated_builders() -> void:
+	if _ctx == null or not _ctx.test_mode_rich():
+		return
+	var want: int = 6
+	var have: int = _count_dedicated_builders()
+	if have >= want:
+		return
+	var castle = _ctx.castle()
+	var home: Vector3 = castle.global_position + Vector3(0, 0, -4) if castle != null and is_instance_valid(castle) else Vector3.ZERO
+	for w in _live_workers():
+		if have >= want:
+			break
+		if w == null or not is_instance_valid(w) or w.health <= 0:
+			continue
+		if w.has_meta("ai_dedicated_builder"):
+			continue
+		if String(w.current_order) == "build":
+			continue
+		w.set_meta("ai_dedicated_builder", true)
+		have += 1
+		if home != Vector3.ZERO and w.global_position.distance_to(home) > 12.0:
+			if w.has_method("move_to"):
+				w.move_to(home)
 
 func _live_workers() -> Array:
 	var result: Array = []
