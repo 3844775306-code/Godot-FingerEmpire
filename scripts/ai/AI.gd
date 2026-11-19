@@ -1394,11 +1394,16 @@ func can_afford_upgrade(building_id: int) -> bool:
 # ═══ Production ═══
 const MAX_MILITARY_PER_TYPE: int = 10
 
+# 单兵种实际上限：常规 10；测试模式（资源上限百万）放宽到 20，
+# 否则 4 个兵种最多 40 人，"资源无限也爆不出兵"。
+func _unit_type_cap() -> int:
+	return 20 if GameSettings.test_mode_ai_takeover else MAX_MILITARY_PER_TYPE
+
 func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	stat_produce_calls += 1
 	# 军事单位每种最多 10 个；计数包含生产队列里尚未出来的单位。
 	var _cap_cfg: Dictionary = EntityDatabase.get_config(unit_id)
-	if int(_cap_cfg.get("target_type", 0)) > 0 and count_unit(unit_id) >= MAX_MILITARY_PER_TYPE:
+	if int(_cap_cfg.get("target_type", 0)) > 0 and count_unit(unit_id) >= _unit_type_cap():
 		_last_produce_reject = "type_cap"
 		stat_produce_fail["type_cap"] = int(stat_produce_fail.get("type_cap", 0)) + 1
 		_log_ai_failure("生产", String(_cap_cfg.get("name", unit_id)), "已达单兵种上限10", "produce:%d" % unit_id)
@@ -2399,6 +2404,7 @@ func _ai_simulation_tick(delta):
 	# P3.0：真实轮间时间累积（两种时钟模式都累加，切换开关时无需改这里）。
 	_elapsed_since_round += delta
 	_update_economy_metrics(delta)
+	_tick_production(delta)
 	# P3.3（重做第一步）：时钟按帧推进，due() 才能拿到帧级精度；
 	# 之前只在决策轮 step 0 推进一次，短周期计时器会被压成"每轮一触发"。
 	if _ai_clock != null:
@@ -3845,6 +3851,19 @@ var stat_produce_calls: int = 0
 var stat_produce_ok: int = 0
 var stat_produce_fail: Dictionary = {}
 var stat_produced_units: Dictionary = {}
+var _production_pump_timer: float = 0.0
+
+# 生产独立节拍：富资源/测试模式每 1 秒补一次兵，不再等下一次 think
+#（实体多时 think 间隔会被放大到 4~9 秒，5 分钟只有 ~90 轮，爆兵被轮次卡死）。
+func _tick_production(delta: float) -> void:
+	if battle == null or not _rich_throughput():
+		return
+	_production_pump_timer -= delta
+	if _production_pump_timer > 0.0:
+		return
+	_production_pump_timer = 1.0
+	_process_line_military()
+
 var stat_pm_calls: int = 0
 var stat_pm_attempts: int = 0
 var stat_pm_skip: Dictionary = {}

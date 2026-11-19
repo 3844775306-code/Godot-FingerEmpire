@@ -1069,7 +1069,11 @@ func try_produce(unit_id: int) -> bool:
 	for id in production_queue:
 		if id == unit_id:
 			current_in_queue += 1
-	if current_in_queue >= prod_config.queue_limit:
+	var _q_limit: int = int(prod_config.queue_limit)
+	# 测试模式（资源上限百万）队列翻倍，避免 AI 因为"队列满"反复 no_queue。
+	if GameSettings.test_mode_ai_takeover:
+		_q_limit *= 2
+	if current_in_queue >= _q_limit:
 		return false
 	
 	var unit_cfg = EntityDatabase.get_config(unit_id)
