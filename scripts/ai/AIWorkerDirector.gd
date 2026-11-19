@@ -33,6 +33,7 @@ var _last_rebalance_moved: int = 0
 var _last_gather_quota: Dictionary = {}
 var _last_gather_current: Dictionary = {}
 var _no_path_streak: Dictionary = {}
+var _stationary_work_streak: Dictionary = {}
 var _last_no_path_workers: int = 0
 # uid -> 逃跑前的资源点；危险解除后优先回到原资源点。
 var _flee_resume: Dictionary = {}
@@ -78,6 +79,7 @@ func allocate() -> void:
 	var workers: Array = _live_workers()
 	ai.desired_worker_count = _worker_target_count()
 	_recover_stuck_gatherers(workers)
+	_recover_stationary_workers(workers)
 	_trim_excess_builders(workers)
 
 	# 食物/稀缺资源救急仍然复用旧实现，第 3 阶段再收编。
@@ -179,6 +181,50 @@ func _recover_stuck_gatherers(workers: Array) -> void:
 		else:
 			_no_path_streak.erase(uid)
 	_last_no_path_workers = no_path
+
+# 有任务但原地不动：路径可能没报错，但单位卡在障碍/岸边。连续 2 个分配周期
+# （约 6 秒）没有接近目标就释放任务，下一轮会重新找资源/工地。
+func _recover_stationary_workers(workers: Array) -> void:
+	for w in workers:
+		if not is_instance_valid(w) or w.health <= 0:
+			continue
+		var uid: int = w.get_instance_id()
+		var order := String(w.current_order)
+		if order == "" or order == "idle" or order == "deliver":
+			_stationary_work_streak.erase(uid)
+			continue
+		var tgt = w.current_target
+		if (tgt == null or not is_instance_valid(tgt)) and int(w.get("_work_target_id")) != -1:
+			tgt = instance_from_id(int(w.get("_work_target_id")))
+		if tgt == null or not is_instance_valid(tgt):
+			_stationary_work_streak.erase(uid)
+			continue
+		var d: float = w._combat_edge_distance(tgt) if w.has_method("_combat_edge_distance") \
+				else w.global_position.distance_to(tgt.global_position)
+		var active: bool = false
+		if order == "gather" and tgt is WorldResource:
+			active = d <= 1.35
+		elif order in ["build", "repair"] and tgt is Building:
+			active = d <= 2.8 and (tgt.build_timer > 0.0 or tgt.health < tgt.max_health)
+		var mv = w.get("_movement")
+		var speed: float = w.velocity.length() if w is CharacterBody3D else 0.0
+		if active or speed >= 0.2:
+			_stationary_work_streak.erase(uid)
+			continue
+		_stationary_work_streak[uid] = int(_stationary_work_streak.get(uid, 0)) + 1
+		if int(_stationary_work_streak[uid]) < 2:
+			continue
+		_stationary_work_streak.erase(uid)
+		if order == "build" and _builder_reservations.has(uid):
+			_builder_reservations.erase(uid)
+			if w.has_method("_finish_work"):
+				w._finish_work()
+		else:
+			w.current_order = ""
+			w.current_target = null
+			w._work_target_id = -1
+			if mv != null:
+				mv.stop()
 
 func _trim_excess_builders(workers: Array) -> void:
 	var early_boom: bool = _ctx != null and float(_ctx.game_time()) < 480.0

@@ -1,6 +1,6 @@
 ﻿{
-    "time":  "2026-11-19 17:32:09",
-    "version":  "const VERSION: String = \"v4.2.9\"",
+    "time":  "2026-11-20 02:19:31",
+    "version":  "const VERSION: String = \"v4.2.13\"",
     "detail":  {
                    "AIDefense":  {
                                      "r1":  0,

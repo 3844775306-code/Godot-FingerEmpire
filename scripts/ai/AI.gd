@@ -3102,13 +3102,19 @@ func _sample_worker_efficiency(dt: float) -> void:
 			_eff_idle_sec += dt
 			continue
 		var tgt = e.current_target
+		if tgt == null or not is_instance_valid(tgt):
+			if order in ["build", "repair"] and int(e.get("_work_target_id")) != -1:
+				tgt = instance_from_id(int(e.get("_work_target_id")))
+			elif order == "gather":
+				tgt = e.get("last_resource_target")
 		var active: bool = false
 		if tgt != null and is_instance_valid(tgt):
-			var d: float = e.global_position.distance_to(tgt.global_position)
-			if order == "gather" and tgt is WorldResource and d <= 3.2:
+			var d: float = e._combat_edge_distance(tgt) if e.has_method("_combat_edge_distance") \
+					else e.global_position.distance_to(tgt.global_position)
+			if order == "gather" and tgt is WorldResource and d <= 1.35:
 				active = true
 			elif order in ["build", "repair"] and tgt is Building:
-				active = d <= 4.0 and (tgt.build_timer > 0.0 or tgt.health < tgt.max_health)
+				active = d <= 2.8 and (tgt.build_timer > 0.0 or tgt.health < tgt.max_health)
 		if active:
 			_eff_active_sec += dt
 			continue
@@ -4835,7 +4841,7 @@ func find_best_resource_for_worker(worker: Army, priority_score: Dictionary) -> 
 					and battle.is_resource_gather_blacklisted(entity, worker.team):
 				continue
 			if type in priority_score:
-				var score = priority_score[type] - worker.global_position.distance_to(entity.global_position) * 0.01
+				var score = priority_score[type] - worker.global_position.distance_to(entity.global_position) * 0.03
 				var threat_penalty: float = float(_worker_threat_cache.get(entity, -1.0))
 				if threat_penalty < 0.0:
 					threat_penalty = 0.0
