@@ -29,6 +29,7 @@ var _immortal: bool = true
 var _progression: String = "research"
 var _fast_mode: bool = false
 var _out_root: String = OUT_ROOT
+var _rich_resources: int = 0
 
 var _battle: Node = null
 var _frame_us: Array = []
@@ -95,6 +96,8 @@ func _parse_args() -> void:
 				_fast_mode = v != "0" and v.to_lower() != "false"
 			"out":
 				_out_root = v
+			"rich", "ai-res", "ai_res":
+				_rich_resources = maxi(0, int(v))
 	if _seeds.is_empty():
 		_seeds = [24680]
 
@@ -139,6 +142,19 @@ func _apply_settings(seed_id: int) -> void:
 
 # ───────────────────────── 单局 ─────────────────────────
 
+func _apply_rich_ai_resources(amount: int) -> void:
+	if _battle == null:
+		return
+	var rich := {"gold": amount, "wood": amount, "stone": amount, "food": amount, "oil": amount}
+	var rich_lim := {"gold": amount, "wood": amount, "stone": amount, "food": amount, "oil": amount}
+	for pid in _battle.ai_players.keys():
+		_battle.ai_resources[pid] = rich.duplicate()
+		_battle.ai_limits[pid] = rich_lim.duplicate()
+	# 1v1 单机 AI 使用 enemy_resources。
+	if _battle.ai_players.has(-1):
+		_battle.enemy_resources = rich.duplicate()
+		_battle.enemy_resource_limits = rich_lim.duplicate()
+
 func _run_seed(seed_id: int) -> void:
 	_apply_settings(seed_id)
 	_frame_us.clear()
@@ -162,6 +178,8 @@ func _run_seed(seed_id: int) -> void:
 	for c in _battle.get_children():
 		if c is AIController and is_instance_valid(c):
 			ais.append(c)
+	if _rich_resources > 0:
+		_apply_rich_ai_resources(_rich_resources)
 	if _immortal:
 		# 基线只关心 AI 行为指标，不希望 12 分钟后城堡被打掉中断采样。
 		for b in _battle._buildings:
@@ -272,7 +290,14 @@ func _peer_row(ai) -> Dictionary:
 		var cn: int = int(ai.count_unit(cuid))
 		if cn > 0:
 			comp_parts.append("%d:%d" % [cuid, cn])
-	row["comp"] = ",".join(comp_parts)\n\tvar _c = ai.get_peer_castle(ai.my_peer_id)\n\trow["castle_lv"] = int(_c.upgrade_level) if _c != null else 0\n\tvar _bl = 0\n\tfor _b in _battle._buildings:\n\t\tif is_instance_valid(_b) and int(_b.entity_id) == 21 and ai.entity_belongs_to_me(_b):\n\t\t\t_bl = maxi(_bl, int(_b.upgrade_level))\n\trow["barracks_lv"] = _bl
+	row["comp"] = ",".join(comp_parts)
+	var _c = ai.get_peer_castle(ai.my_peer_id)
+	row["castle_lv"] = int(_c.upgrade_level) if _c != null else 0
+	var _bl = 0
+	for _b in _battle._buildings:
+		if is_instance_valid(_b) and int(_b.entity_id) == 21 and ai.entity_belongs_to_me(_b):
+			_bl = maxi(_bl, int(_b.upgrade_level))
+	row["barracks_lv"] = _bl
 	row["field"] = int(ai.count_field_military(key)) if ai.has_method("count_field_military") else -1
 	row["workers"] = -1
 	row["queued_workers"] = -1

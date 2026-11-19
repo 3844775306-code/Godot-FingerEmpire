@@ -1726,10 +1726,28 @@ func build_building(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZE
 		_log_ai_failure("建造", String(cfg2.get("name", building_id)), reason, "build:%d" % building_id)
 	return ok
 
+# 富资源局最常见的问题不是没钱，而是同时铺太多地基把6个建造农民摊薄，
+# 民居/兵营永远完不成，人口和生产建筑一直卡住。限制并行在建数量。
+func _own_under_construction_count() -> int:
+	var n: int = 0
+	for b in _cached_buildings():
+		if b is Building and is_instance_valid(b) and entity_belongs_to_me(b) \
+				and b.health > 0 and float(b.build_timer) > 0.0:
+			n += 1
+	return n
+
+func _build_parallel_limit() -> int:
+	if battle != null and float(battle.game_time) < 300.0:
+		return 3
+	return 4
+
 func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
 	# 梯子有独立的贴墙校验与掩护规则，不能套普通建筑流程。
 	if building_id == 8:
 		return build_ladder(pos)
+	if _own_under_construction_count() >= _build_parallel_limit():
+		_last_build_reject = "在建建筑已达上限，先完成现有"
+		return false
 	var cfg = EntityDatabase.get_config(building_id)
 	if not cfg: return false
 	# Check castle level requirement (matches RTSBattleManager.is_building_unlocked)
