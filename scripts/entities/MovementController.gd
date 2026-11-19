@@ -271,7 +271,18 @@ func _try_compute_path(pos: Vector3, stop_range: float, bm: RTSBattleManager = n
 			return true
 	# 已经排队等过的请求走 retry 配额。若新请求可以吃满全部名额，场景树里排在
 	# 后面的单位会被前面不断产生的新请求长期挤掉，表现为“有移动命令但一直没路径”。
-	if bm != null and not bm.reserve_astar_request(is_retry, force):
+	# 采石/运石优先级最高：石矿路径在普通预算下最容易长期排队，导致缺石。
+	var path_priority: int = 0
+	if _army != null and int(_army.entity_id) == 10:
+		var stone_target = _army.current_target
+		if stone_target != null and is_instance_valid(stone_target) \
+				and stone_target is WorldResource and String(stone_target.resource_type) == "stone":
+			path_priority = 2
+		elif String(_army.current_order) == "deliver":
+			var cargo = _army.get("cargo")
+			if cargo is Dictionary and int(cargo.get("stone", 0)) > 0:
+				path_priority = 2
+	if bm != null and not bm.reserve_astar_request(is_retry, force, path_priority):
 		return false
 	var started_usec := Time.get_ticks_usec()
 	var path := _calculate_astar_path(pos, stop_range)
@@ -1993,4 +2004,3 @@ func _gather_standoff_point(target_pos: Vector3) -> Vector3:
 	# 站位点比阈值再往里 0.05 米，避免浮点误差导致“差一点点不算到”而反复微调
 	var aim: float = maxf(stand_dist - 0.05, 0.0)
 	return Vector3(target_pos.x, _army.global_position.y, target_pos.z) + dir.normalized() * aim
-

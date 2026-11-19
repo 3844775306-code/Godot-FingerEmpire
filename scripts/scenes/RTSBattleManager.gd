@@ -343,6 +343,11 @@ const ASTAR_BOOST_USEC: int = 4000
 # 形成“永远在排队、永远没路径”的循环。给等过头的请求一条强制通道：
 # 不受普通名额限制，但每帧最多放行几个，避免一次性把所有长路径都算完造成卡顿。
 const ASTAR_FORCE_REQUESTS_PER_FRAME: int = 8
+# 采石/运石路径单独预留：石矿通常更远、地形更复杂，普通预算下它们最容易长期
+# 排在队尾。每帧最多放行 16 个采石/运石请求，不消耗普通 A* 时间预算。
+const ASTAR_STONE_PRIORITY_REQUESTS_PER_FRAME: int = 16
+var _astar_priority_frame: int = -1
+var _astar_priority_count: int = 0
 var _astar_budget_frame: int = -1
 var _astar_budget_count: int = 0
 var _astar_budget_usec: int = 0
@@ -449,7 +454,7 @@ func recycle_bullet(b: Bullet) -> void:
 # is_retry 为 true 表示这是已经排队过的 pending 请求，可使用预留配额。
 # force 为 true 时给排队过久的请求开放强制通道：绕过普通名额/耗时预算，
 # 每帧最多放行 ASTAR_FORCE_REQUESTS_PER_FRAME 个，下一帧继续消化队尾。
-func reserve_astar_request(is_retry: bool = false, force: bool = false) -> bool:
+func reserve_astar_request(is_retry: bool = false, force: bool = false, priority: int = 0) -> bool:
 	# 指令回放模式不能按真实帧耗时/机器负载丢请求，否则同一录像在不同机器上会走出不同路径。
 	if GameSettings.deterministic_sim:
 		_astar_budget_count += 1
@@ -460,6 +465,17 @@ func reserve_astar_request(is_retry: bool = false, force: bool = false) -> bool:
 		_astar_budget_frame = frame
 		_astar_budget_count = 0
 		_astar_budget_usec = 0
+	# 采石/运石优先通道：独立于普通 A* 预算，避免石矿路径被普通请求长期挤占。
+	if priority >= 2:
+		if frame != _astar_priority_frame:
+			_astar_priority_frame = frame
+			_astar_priority_count = 0
+		if _astar_priority_count >= ASTAR_STONE_PRIORITY_REQUESTS_PER_FRAME:
+			return false
+		_astar_priority_count += 1
+		_astar_budget_count += 1
+		_astar_alloc_total += 1
+		return true
 	if force:
 		if frame != _astar_force_frame:
 			_astar_force_frame = frame
@@ -8451,5 +8467,3 @@ func ui_research_set_auto(config: Dictionary) -> Dictionary:
 
 func ui_research_available() -> bool:
 	return is_research_mode()
-
-
