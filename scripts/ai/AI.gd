@@ -1884,7 +1884,8 @@ func _build_parallel_limit() -> int:
 	# 并行工地按农民数决定：8 个农民撑 3 个、12 个撑 4 个、15 个以上撑 5 个。
 	# 固定 5 会把农民摊薄，工地开了却没人施工（实测停工时长 268~281 秒）。
 	var workers: int = int(count_unit(10))
-	var base: int = clampi(int(workers / 3), 3, 5)
+	# 农民 23 人时允许 7 个工地（实测"在建上限"517 次是第一瓶颈）。
+	var base: int = clampi(int(workers / 3), 3, 7)
 	if not _rich_throughput():
 		return base
 	# 资源富余（或测试模式资源拉满）时把工地铺开：上限随农民数增长，
@@ -3122,9 +3123,10 @@ func _sample_worker_efficiency(dt: float) -> void:
 		if active:
 			_eff_active_sec += dt
 			continue
-		# 交付回城是必要的赶路，不应误判为卡住。
+		# 交付回城是必要的赶路；move/attack_move 的目标在 combat_destination，
+		# current_target 本来就为空，不能算成“无目标卡住”。
 		var speed: float = e.velocity.length() if e is CharacterBody3D else 0.0
-		if order == "deliver" or speed >= 0.2:
+		if order in ["deliver", "move", "attack_move"] or speed >= 0.2:
 			_eff_travel_sec += dt
 		else:
 			_eff_stuck_sec += dt
@@ -3135,10 +3137,19 @@ func _sample_worker_efficiency(dt: float) -> void:
 				var mv = e.get("_movement")
 				var dist: float = e._combat_edge_distance(tgt) if e.has_method("_combat_edge_distance") \
 						else e.global_position.distance_to(tgt.global_position)
-				if mv != null and mv.astar_path.is_empty() and not bool(mv._pending_path):
+				if mv != null and bool(mv._pending_path):
+					reason += "_path_pending"
+				elif mv != null and mv.astar_path.is_empty():
 					reason += "_no_path"
 				elif mv != null and bool(mv.move_path_failed):
 					reason += "_path_failed"
+				elif order in ["build", "repair"] and tgt is Building:
+					if tgt.build_timer <= 0.0 and tgt.health >= tgt.max_health:
+						reason += "_target_done"
+					elif dist > float(tgt.body_radius) + 5.0:
+						reason += "_far_slot"
+					else:
+						reason += "_near_stationary"
 				elif dist > 3.5:
 					reason += "_far_stationary"
 				else:
@@ -3995,7 +4006,7 @@ var _last_build_center: Dictionary = {}
 # 避免"每下一次单都完整扫描一遍"把帧耗顶到 700~1600ms。
 var _placement_cache: Dictionary = {}
 var _placement_cache_at: Dictionary = {}
-const PLACEMENT_CACHE_TTL: float = 2.0
+const PLACEMENT_CACHE_TTL: float = 3.0
 var _cache_queue: Array = []
 var _next_cache_tick_at: float = -99.0
 const CACHE_FILL_PER_TICK: int = 3
@@ -4034,7 +4045,7 @@ func _tick_placement_cache() -> void:
 			center = castle.global_position if castle != null and is_instance_valid(castle) else Vector3.ZERO
 		if center == Vector3.ZERO:
 			continue
-		var got: Array = _scan_collect(center, bid, radius, gap, half, _cached_buildings(), _cached_armies(), 6)
+		var got: Array = _scan_collect(center, bid, radius, gap, half, _cached_buildings(), _cached_armies(), 10)
 		if got.size() > 0:
 			_placement_cache[bid] = got
 			_placement_cache_at[bid] = now
@@ -8535,3 +8546,4 @@ func get_situation_summary() -> Dictionary:
 	d["pipeline"] = _pipeline.debug_snapshot()
 	d["shore"] = {"blocked_moves": _land_blocked_moves, "unstick": _shore_stuck_fixes}
 	return d
+
