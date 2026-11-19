@@ -3120,6 +3120,7 @@ func _decide_stage_5() -> void:
 	_ensure_early_tower_quota()
 	_ensure_house_quota()
 	_ensure_stalled_site_builders()
+	_ensure_outpost_kit()
 	_stat_tick()
 
 # 开局 15 秒后仍无兵营时，不允许主城升级抢走木材/石料。
@@ -3536,6 +3537,17 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 	var buildings: Array = _cached_buildings()
 	var armies: Array = _cached_armies()
 
+	# 缓存路径：2 秒内对同类型建筑直接消费缓存点（每次使用前仍会做体积校验）
+	var now_t: float = float(battle.game_time) if battle != null else 0.0
+	var cache = _placement_cache.get(int(building_id), null)
+	if cache is Array and not cache.is_empty() \
+			and now_t - float(_placement_cache_at.get(int(building_id), -99.0)) < PLACEMENT_CACHE_TTL:
+		while not cache.is_empty():
+			var pc: Vector3 = cache.pop_back()
+			if _can_place_ai_building(building_id, pc):
+				_last_build_center[int(building_id)] = pc
+				stat_place_found += 1
+				return pc
 	# 快路径：上次同类型建筑的落成点附近再找一个（基地内连续建造很常见）
 	var cached_pos = _last_build_center.get(int(building_id), null)
 	if cached_pos is Vector3 and cached_pos != Vector3.ZERO:
@@ -3544,17 +3556,78 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 			stat_place_found += 1
 			return quick
 
-	var offsets: Array = _build_scan_offsets()
-	var found: Vector3 = _scan_at(near_pos, offsets, building_id, radius, gap, half, buildings, armies, 60)
-	if found != Vector3.ZERO:
+	# 缓存为空：做一次"批量收集"，一次性拿到最多 6 个合格点，后续建造直接消费缓存，
+	# 这样每 ~2 秒每个建筑类型只需完整扫描一次（而不是每个工地扫一次）。
+	var batch: Array = _scan_collect(near_pos, building_id, radius, gap, half, buildings, armies, 6)
+	if batch.size() > 0:
+		var first: Vector3 = batch.pop_back()
+		_placement_cache[int(building_id)] = batch
+		_placement_cache_at[int(building_id)] = now_t
+		_last_build_center[int(building_id)] = first
 		stat_place_found += 1
-		_last_build_center[int(building_id)] = found
-		return found
+		return first
 	stat_place_fail["scan"] = int(stat_place_fail.get("scan", 0)) + 1
 	return Vector3.ZERO
 
 
+# 批量收集合格点：便宜筛选 + 威胁评分后，对评分最低的若干候选做体积校验，
+# 命中后继续往后找，最多收集 want 个。用于填选址缓存。
+func _scan_collect(center: Vector3, building_id: int, radius: float, gap: float, half: float,
+		buildings: Array, armies: Array, want: int) -> Array:
+	var found: Array = []
+	var scanned: int = 0
+	for off in _build_scan_offsets():
+		if found.size() >= want:
+			break
+		scanned += 1
+		if scanned > 160:
+			break
+		var test = Vector3(center.x + float(off[1]), 0.0, center.z + float(off[2]))
+		if test.x < -half or test.x > half or test.z < -half or test.z > half:
+			continue
+		var gx: int = int(round(test.x + half))
+		var gz: int = int(round(test.z + half))
+		if battle.get_terrain_at_grid(gx, gz) != 0:
+			continue
+		var spaced: bool = true
+		for b in buildings:
+			if not is_instance_valid(b) or b.health <= 0:
+				continue
+			if test.distance_to(b.global_position) < _min_build_spacing(radius, b, building_id):
+				spaced = false
+				break
+		if not spaced:
+			continue
+		var in_vision: bool = false
+		for e in armies:
+			if not is_instance_valid(e) or e.health <= 0 or not entity_belongs_to_me(e):
+				continue
+			if test.distance_to(e.global_position) <= maxf(float(e.vision_range), 1.0):
+				in_vision = true
+				break
+		if not in_vision:
+			for b in buildings:
+				if not is_instance_valid(b) or b.health <= 0 or not entity_belongs_to_me(b):
+					continue
+				if test.distance_to(b.global_position) <= maxf(float(b.vision_range), 1.0):
+					in_vision = true
+					break
+		if not in_vision:
+			continue
+		if _build_site_threat(test) > 6.0:
+			continue
+		if not _can_place_ai_building(building_id, test):
+			continue
+		found.append(test)
+	return found
+
+
 var _last_build_center: Dictionary = {}
+# 选址结果缓存：每 2 秒为同一建筑类型生成一批合格点，建造时直接消费，
+# 避免"每下一次单都完整扫描一遍"把帧耗顶到 700~1600ms。
+var _placement_cache: Dictionary = {}
+var _placement_cache_at: Dictionary = {}
+const PLACEMENT_CACHE_TTL: float = 2.0
 
 # 在某个中心点周围做一次有界扫描（offset 表由调用方给）。
 func _scan_around(center: Vector3, building_id: int, radius: float, gap: float, half: float,
@@ -3584,9 +3657,8 @@ func _scan_at(center: Vector3, offsets: Array, building_id: int, radius: float, 
 		for b in buildings:
 			if not is_instance_valid(b) or b.health <= 0:
 				continue
-			if int(b.entity_id) == 27:
-				continue
-			if test.distance_to(b.global_position) < radius + float(b.body_radius) + gap:
+			# 通行缝隙规则：实际半径 + BUILD_PASSAGE_WIDTH（墙段之间连续、墙与建筑留半宽）
+			if test.distance_to(b.global_position) < _min_build_spacing(radius, b, building_id):
 				spaced = false
 				break
 		if not spaced:
@@ -3653,6 +3725,26 @@ func _build_site_threat(pos: Vector3) -> float:
 # 扫描偏移缓存：step 2.5 米、半径 40 米，共约 800 个点，按距离升序。
 var _scan_offsets_cache: Array = []
 
+# 建筑之间必须留出的"单位通行缝隙"（米）：两座建筑之间的净空，
+# 只要大于单位直径（农民约 0.6~0.8 米）就够穿行。
+const BUILD_PASSAGE_WIDTH: float = 1.2
+
+# 两座建筑之间的最小中心距 = 两个实际半径 + 通行缝隙。
+# 城墙与城墙首尾相接是设计（连续墙段），不留缝隙；墙与建筑之间留半宽，避免把基地切成迷宫。
+func _min_build_spacing(radius: float, other, building_id: int = -1) -> float:
+	var other_id: int = -1
+	var other_r: float = 1.0
+	if other != null:
+		other_r = maxf(0.3, float(other.body_radius))
+		if "entity_id" in other:
+			other_id = int(other.entity_id)
+	if other_id == 27 and int(building_id) == 27:
+		return 0.9
+	if other_id == 27 or int(building_id) == 27:
+		return radius + other_r + BUILD_PASSAGE_WIDTH * 0.5
+	return radius + other_r + BUILD_PASSAGE_WIDTH
+
+
 # ── 建造数据链统计（每轮采样由自对弈工具读取）──
 # 选址调用次数 / 选址失败分类 / 落地地基数，用来回答"AI 到底试了多少次、卡在哪"。
 var stat_place_calls: int = 0
@@ -3678,6 +3770,52 @@ func _stat_tick() -> void:
 	})
 	if stat_history.size() > 40:
 		stat_history.pop_front()
+
+# ── 分基地成套建设 ──
+# 单纯"主基地放满了就去远处找空地"会造出孤零零一两座建筑，没有仓库/防御/人口收益。
+# 这里在主基地外 26~95 米找到第一座"已经开出去"的建筑作为锚点，
+# 按「3 座民居 → 1 仓库 → 1 箭塔」补齐一个最小可用前哨，每 3 秒最多补 1 座。
+var _next_outpost_kit_at: float = 0.0
+
+func _ensure_outpost_kit() -> void:
+	if battle == null or not _rich_throughput():
+		return
+	var now: float = float(battle.game_time)
+	if now < _next_outpost_kit_at:
+		return
+	_next_outpost_kit_at = now + 3.0
+	var castle = get_peer_castle(my_peer_id)
+	if castle == null or not is_instance_valid(castle):
+		return
+	var base: Vector3 = castle.global_position
+	var anchor: Vector3 = Vector3.ZERO
+	for b in _cached_buildings():
+		if not is_instance_valid(b) or b.health <= 0 or not entity_belongs_to_me(b):
+			continue
+		var d: float = b.global_position.distance_to(base)
+		if d > 26.0 and d < 95.0:
+			anchor = b.global_position
+			break
+	if anchor == Vector3.ZERO:
+		return
+	for bid in [28, 22, 25]:
+		var near_count: int = 0
+		for b in _cached_buildings():
+			if not is_instance_valid(b) or b.health <= 0 or not entity_belongs_to_me(b):
+				continue
+			if int(b.entity_id) == int(bid) and b.global_position.distance_to(anchor) < 22.0:
+				near_count += 1
+		var need: int = 3 if int(bid) == 28 else 1
+		if near_count >= need:
+			continue
+		if not _ai_can_build(int(bid)) or not can_afford_building(int(bid)):
+			continue
+		var pos: Vector3 = find_valid_build_position(anchor, int(bid))
+		if pos == Vector3.ZERO or pos.distance_to(base) < 22.0:
+			continue
+		if build_building(int(bid), pos):
+			return
+
 
 func build_stats() -> Dictionary:
 	return {
