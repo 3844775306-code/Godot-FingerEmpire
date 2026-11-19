@@ -295,7 +295,7 @@ func _peer_row(ai) -> Dictionary:
 		"oil": 0, "boats": 0, "fail_counts": "",
 		"first_infantry": -1.0, "castle3": -1.0, "first_siege": -1.0, "first_oil": -1.0,
 		"army20": -1.0, "army40": -1.0, "army60": -1.0, "comp": "", "castle_lv": 0, "barracks_lv": 0,
-		"we_idle": 0.0, "we_work": 0.0, "we_stuck": 0.0, "we_travel": 0.0, "we_stuck_detail": "", "stone_income": 0.0}
+		"we_idle": 0.0, "we_work": 0.0, "we_stuck": 0.0, "we_travel": 0.0, "we_stuck_detail": "", "stone_income": 0.0, "stone_nodes": 0, "stone_health": 0, "stone_valid_targets": 0}
 	row["land"] = int(ai.count_land_army()) if ai.has_method("count_land_army") else -1
 	var comp_parts: Array = []
 	for cuid in [11, 12, 15, 16, 17, 18, 35, 36, 37, 38, 39, 40, 58, 59, 13, 33]:
@@ -394,6 +394,15 @@ func _peer_row(ai) -> Dictionary:
 			sp.append("%s:%.1f" % [String(sk), float(sb[sk])])
 		row["we_stuck_detail"] = ";".join(sp)
 		row["stone_income"] = float(ai._ai_income_rate.get("stone", 0.0))
+	for se in _battle.entities.get_children():
+		if se is WorldResource and se.health > 0 and String(se.resource_type) == "stone":
+			row["stone_nodes"] = int(row["stone_nodes"]) + 1
+			row["stone_health"] = int(row["stone_health"]) + int(se.health)
+	for se2 in _battle.entities.get_children():
+		if se2 is Army and se2.health > 0 and int(se2.entity_id) == 10 and ai.entity_belongs_to_me(se2):
+			var st = se2.current_target
+			if st != null and is_instance_valid(st) and st is WorldResource and String(st.resource_type) == "stone" and st.health > 0:
+				row["stone_valid_targets"] = int(row["stone_valid_targets"]) + 1
 	if _battle != null and _battle.get("entities") != null:
 		for e in _battle.entities.get_children():
 			if not (e is Army) or e.health <= 0 or int(e.entity_id) != 10:
@@ -492,7 +501,7 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 		f.close()
 	var p: FileAccess = FileAccess.open(peers_path, FileAccess.WRITE)
 	if p != null:
-		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,econ_army_conv,econ_civil_conv,oil,boats,fail_counts,first_infantry,castle3,first_siege,first_oil,army20,army40,army60,comp,castle_lv,barracks_lv,we_idle,we_work,we_stuck,we_travel,we_stuck_detail,stone_income,place_calls,place_found,foundations,pf_map,pf_terrain,pf_space,pf_vision,pf_overlap,pf_scan,pm_calls,pm_attempts,pm_pop_full,pm_at_target,pm_no_cost,prod_calls,prod_ok,pr_type_cap,pr_locked,pr_no_cost,pr_reserved,pr_cap,pr_no_merchant,pr_no_queue,pr_unknown,pop_cur,pop_max")
+		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,econ_army_conv,econ_civil_conv,oil,boats,fail_counts,first_infantry,castle3,first_siege,first_oil,army20,army40,army60,comp,castle_lv,barracks_lv,we_idle,we_work,we_stuck,we_travel,we_stuck_detail,stone_income,stone_nodes,stone_health,stone_valid_targets,place_calls,place_found,foundations,pf_map,pf_terrain,pf_space,pf_vision,pf_overlap,pf_scan,pm_calls,pm_attempts,pm_pop_full,pm_at_target,pm_no_cost,prod_calls,prod_ok,pr_type_cap,pr_locked,pr_no_cost,pr_reserved,pr_cap,pr_no_merchant,pr_no_queue,pr_unknown,pop_cur,pop_max")
 		for r in rows:
 			for pr in r["peers"]:
 				var vals: Array = [
@@ -509,7 +518,7 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 					int(pr["role_gather"]), int(pr["role_builder"]), int(pr["role_hunt"]),
 					int(pr["role_hauler"]), int(pr["reb_count"]), int(pr["reb_moved"]),
 					int(pr["qg"]), int(pr["qwo"]), int(pr["qs"]), int(pr["qf"]),
-					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]), int(pr["econ_overflow"]), "%.3f" % float(pr["econ_tension"]), "%.3f" % float(pr["econ_conv"]), "%.3f" % float(pr["econ_gather"]), "%.3f" % float(pr["econ_army_conv"]), "%.3f" % float(pr["econ_civil_conv"]), int(pr["oil"]), int(pr["boats"]), String(pr["fail_counts"]), "%.1f" % float(pr["first_infantry"]), "%.1f" % float(pr["castle3"]), "%.1f" % float(pr["first_siege"]), "%.1f" % float(pr["first_oil"]), "%.1f" % float(pr["army20"]), "%.1f" % float(pr["army40"]), "%.1f" % float(pr["army60"]), String(pr["comp"]), int(pr["castle_lv"]), int(pr["barracks_lv"]), "%.3f" % float(pr["we_idle"]), "%.3f" % float(pr["we_work"]), "%.3f" % float(pr["we_stuck"]), "%.3f" % float(pr["we_travel"]), String(pr["we_stuck_detail"]), "%.2f" % float(pr["stone_income"]),
+					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]), int(pr["econ_overflow"]), "%.3f" % float(pr["econ_tension"]), "%.3f" % float(pr["econ_conv"]), "%.3f" % float(pr["econ_gather"]), "%.3f" % float(pr["econ_army_conv"]), "%.3f" % float(pr["econ_civil_conv"]), int(pr["oil"]), int(pr["boats"]), String(pr["fail_counts"]), "%.1f" % float(pr["first_infantry"]), "%.1f" % float(pr["castle3"]), "%.1f" % float(pr["first_siege"]), "%.1f" % float(pr["first_oil"]), "%.1f" % float(pr["army20"]), "%.1f" % float(pr["army40"]), "%.1f" % float(pr["army60"]), String(pr["comp"]), int(pr["castle_lv"]), int(pr["barracks_lv"]), "%.3f" % float(pr["we_idle"]), "%.3f" % float(pr["we_work"]), "%.3f" % float(pr["we_stuck"]), "%.3f" % float(pr["we_travel"]), String(pr["we_stuck_detail"]), "%.2f" % float(pr["stone_income"]), int(pr["stone_nodes"]), int(pr["stone_health"]), int(pr["stone_valid_targets"]),
 					int(pr["place_calls"]), int(pr["place_found"]), int(pr["foundations"]),
 					int(pr["pf_map"]), int(pr["pf_terrain"]), int(pr["pf_space"]), int(pr["pf_vision"]), int(pr["pf_overlap"]), int(pr["pf_scan"]),
 					int(pr["pm_calls"]), int(pr["pm_attempts"]), int(pr["pm_pop_full"]), int(pr["pm_at_target"]), int(pr["pm_no_cost"]),
@@ -670,6 +679,7 @@ func _write_summary() -> void:
 	}
 	f.store_string(JSON.stringify(data, "  "))
 	f.close()
+
 
 
 
