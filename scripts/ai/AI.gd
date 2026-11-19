@@ -4891,7 +4891,6 @@ func _refresh_gather_occupancy() -> void:
 			_gather_occupancy[rid] = int(_gather_occupancy.get(rid, 0)) + 1
 
 func find_best_resource_for_worker(worker: Army, priority_score: Dictionary) -> WorldResource:
-	_refresh_gather_occupancy()
 	var best = null; var best_score: float = -INF
 	for entity in battle.entities.get_children():
 		if entity is WorldResource and entity.health > 0:
@@ -4911,11 +4910,7 @@ func find_best_resource_for_worker(worker: Army, priority_score: Dictionary) -> 
 				continue
 			if type in priority_score:
 				var score = priority_score[type] - worker.global_position.distance_to(entity.global_position) * 0.03
-				var occ: int = int(_gather_occupancy.get(entity.get_instance_id(), 0))
-				# 同一个矿点被太多农民争抢时会挤在边缘互相挡路，表现为“有任务但站着不动”。
-				if occ >= 3:
-					continue
-				score -= float(occ) * 1.2
+				# 取消矿点人数限制：允许更多农民集中采矿，优先减少长途赶路。
 				var threat_penalty: float = float(_worker_threat_cache.get(entity, -1.0))
 				if threat_penalty < 0.0:
 					threat_penalty = 0.0
@@ -8546,4 +8541,6 @@ func get_situation_summary() -> Dictionary:
 	d["pipeline"] = _pipeline.debug_snapshot()
 	d["shore"] = {"blocked_moves": _land_blocked_moves, "unstick": _shore_stuck_fixes}
 	return d
+
+
 
