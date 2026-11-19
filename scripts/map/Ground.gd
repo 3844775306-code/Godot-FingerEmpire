@@ -3,6 +3,7 @@ extends Node3D
 const SimRandom = preload("res://scripts/core/SimRandom.gd")
 
 const MapPresets = preload("res://scripts/map/MapPresets.gd")
+const CloudRingScript = preload("res://scripts/effects/CloudRing.gd")
 
 const TEX_SIZE = 512
 # 地图边缘裙边向下延伸的深度（米）：从侧面看地形是"有厚度的一块地"，而不是一张纸
@@ -132,6 +133,7 @@ func _ready():
 	_create_chunked_collisions()
 	_add_water_box()
 	_apply_battle_environment()
+	_create_cloud_ring()
 	map_generated = true
 
 # 服务器发来的完整地图数据直接覆盖
@@ -185,6 +187,7 @@ func apply_received_map(p_terrain: Array, p_height: Array, p_resources: Array, p
 	_create_chunked_collisions()
 	_add_water_box()
 	_apply_battle_environment()
+	_create_cloud_ring()
 	print("[地图] 已应用服务器地图，尺寸:", size)
 
 # 玩家自定义地图：地形/高度/覆盖层/资源/双城堡锚点直接覆盖生成结果。
@@ -231,6 +234,7 @@ func apply_custom_map(data: Dictionary) -> void:
 	_create_chunked_collisions()
 	_add_water_box()
 	_apply_battle_environment()
+	_create_cloud_ring()
 	map_generated = true
 	print("[地图] 已应用自定义地图:", String(data.get("name", "未命名")), " 尺寸:", size)
 
@@ -3130,8 +3134,8 @@ func _apply_battle_environment() -> void:
 	sky_mat.sky_top_color = Color(0.25, 0.47, 0.74)
 	sky_mat.sky_horizon_color = Color(0.86, 0.78, 0.64).lerp(plain.lightened(0.35), 0.10)
 	sky_mat.sky_curve = 0.16
-	sky_mat.ground_bottom_color = Color(0.035, 0.14, 0.22)
-	sky_mat.ground_horizon_color = Color(0.42, 0.60, 0.72)
+	sky_mat.ground_bottom_color = Color(0.72, 0.78, 0.86)
+	sky_mat.ground_horizon_color = Color(0.86, 0.88, 0.90)
 	sky_mat.ground_curve = 0.08
 	sky_mat.sun_angle_max = 10.0
 	sky_mat.sun_curve = 0.12
@@ -3144,9 +3148,9 @@ func _apply_battle_environment() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_exposure = 0.95
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.73, 0.77, 0.83)
-	env.fog_light_energy = 0.55
-	env.fog_density = 0.0008
+	env.fog_light_color = Color(0.86, 0.89, 0.92)
+	env.fog_light_energy = 0.45
+	env.fog_density = 0.0006
 	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.15
 	we.environment = env
@@ -3155,6 +3159,16 @@ func _apply_battle_environment() -> void:
 		sun.light_color = Color(1.0, 0.97, 0.90)
 		sun.light_energy = 2.2
 	_environment_applied = true
+
+# 战场外围 3D 云海。云朵只放在地图边界外，地图内不会出现遮挡单位/建筑的云。
+func _create_cloud_ring() -> void:
+	var old_cloud := get_node_or_null("CloudRing")
+	if old_cloud != null:
+		old_cloud.queue_free()
+	var ring := CloudRingScript.new()
+	ring.name = "CloudRing"
+	add_child(ring)
+	ring.setup(_get_map_size())
 
 # ---------- 工具函数 ----------
 
