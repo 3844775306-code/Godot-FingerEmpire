@@ -290,7 +290,7 @@ func _peer_row(ai) -> Dictionary:
 		var cn: int = int(ai.count_unit(cuid))
 		if cn > 0:
 			comp_parts.append("%d:%d" % [cuid, cn])
-	row["comp"] = ",".join(comp_parts)
+	row["comp"] = ";".join(comp_parts)
 	var _c = ai.get_peer_castle(ai.my_peer_id)
 	row["castle_lv"] = int(_c.upgrade_level) if _c != null else 0
 	var _bl = 0
@@ -520,6 +520,7 @@ func _write_summary() -> void:
 	}
 	f.store_string(JSON.stringify(data, "  "))
 	f.close()
+
 
 
 
