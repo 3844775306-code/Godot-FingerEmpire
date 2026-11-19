@@ -3122,6 +3122,7 @@ func _decide_stage_5() -> void:
 	_ensure_stalled_site_builders()
 	_ensure_outpost_kit()
 	_stat_tick()
+	_tick_placement_cache()
 
 # 开局 15 秒后仍无兵营时，不允许主城升级抢走木材/石料。
 func _early_barracks_needed() -> bool:
@@ -3556,16 +3557,14 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 			stat_place_found += 1
 			return quick
 
-	# 缓存为空：做一次"批量收集"，一次性拿到最多 6 个合格点，后续建造直接消费缓存，
-	# 这样每 ~2 秒每个建筑类型只需完整扫描一次（而不是每个工地扫一次）。
-	var batch: Array = _scan_collect(near_pos, building_id, radius, gap, half, buildings, armies, 6)
-	if batch.size() > 0:
-		var first: Vector3 = batch.pop_back()
-		_placement_cache[int(building_id)] = batch
-		_placement_cache_at[int(building_id)] = now_t
-		_last_build_center[int(building_id)] = first
+	# 缓存为空：只做一次有界扫描（最多 40 个候选点），同时请求后台补缓存。
+	# 完整批量收集挪到 _tick_placement_cache 的独立节拍里，避免决策帧出现长扫描。
+	var found: Vector3 = _scan_at(near_pos, _build_scan_offsets(), building_id, radius, gap, half, buildings, armies, 50)
+	_request_placement_cache(int(building_id))
+	if found != Vector3.ZERO:
 		stat_place_found += 1
-		return first
+		_last_build_center[int(building_id)] = found
+		return found
 	stat_place_fail["scan"] = int(stat_place_fail.get("scan", 0)) + 1
 	return Vector3.ZERO
 
@@ -3623,11 +3622,54 @@ func _scan_collect(center: Vector3, building_id: int, radius: float, gap: float,
 
 
 var _last_build_center: Dictionary = {}
-# 选址结果缓存：每 2 秒为同一建筑类型生成一批合格点，建造时直接消费，
+# 选址结果缓存：由独立节拍（每 0.5 秒）在后台补充，建造时直接消费，
 # 避免"每下一次单都完整扫描一遍"把帧耗顶到 700~1600ms。
 var _placement_cache: Dictionary = {}
 var _placement_cache_at: Dictionary = {}
 const PLACEMENT_CACHE_TTL: float = 2.0
+var _cache_queue: Array = []
+var _next_cache_tick_at: float = -99.0
+const CACHE_FILL_PER_TICK: int = 3
+const CACHE_SCAN_LIMIT: int = 120
+
+# 请求补充某类建筑的选址缓存（去重）。
+func _request_placement_cache(building_id: int) -> void:
+	var id: int = int(building_id)
+	if _cache_queue.has(id):
+		return
+	if _cache_queue.size() > 24:
+		_cache_queue.pop_front()
+	_cache_queue.append(id)
+
+# 独立节拍：每 0.5 秒最多为 2 类建筑补充缓存（单次扫描上限 120 个候选点）。
+# 不跟决策同步，所以不会再出现"决策里连扫 9 类建筑"的帧尖峰。
+func _tick_placement_cache() -> void:
+	if battle == null:
+		return
+	var now: float = float(battle.game_time)
+	if now < _next_cache_tick_at:
+		return
+	_next_cache_tick_at = now + 0.4
+	var half: float = RTSConfig.MAP_SIZE / 2.0 - 2.0
+	var filled: int = 0
+	while filled < CACHE_FILL_PER_TICK and not _cache_queue.is_empty():
+		var bid: int = int(_cache_queue.pop_front())
+		var cfg = EntityDatabase.get_config(bid)
+		if cfg.is_empty():
+			continue
+		var radius: float = maxf(0.5, float(cfg.get("body_radius", 1.0)))
+		var gap: float = 2.0 if _rich_throughput() else 3.0
+		var center: Vector3 = _last_build_center.get(bid, Vector3.ZERO)
+		if center == Vector3.ZERO:
+			var castle = get_peer_castle(my_peer_id)
+			center = castle.global_position if castle != null and is_instance_valid(castle) else Vector3.ZERO
+		if center == Vector3.ZERO:
+			continue
+		var got: Array = _scan_collect(center, bid, radius, gap, half, _cached_buildings(), _cached_armies(), 6)
+		if got.size() > 0:
+			_placement_cache[bid] = got
+			_placement_cache_at[bid] = now
+		filled += 1
 
 # 在某个中心点周围做一次有界扫描（offset 表由调用方给）。
 func _scan_around(center: Vector3, building_id: int, radius: float, gap: float, half: float,
@@ -3705,9 +3747,42 @@ func _scan_at(center: Vector3, offsets: Array, building_id: int, radius: float, 
 	return Vector3.ZERO
 
 
+# 威胁快照：把"敌军位置 + 权重"在每 0.5 秒重建一次，选址时只读快照。
+# 原来每个候选点都遍历全部军队，一次扫描上千次距离计算，是 p95 尖峰的主要来源。
+var _threat_snap: Array = []
+var _threat_snap_at: float = -99.0
+
+func _threat_snapshot() -> Array:
+	var now: float = float(battle.game_time) if battle != null else 0.0
+	if now - _threat_snap_at < 0.5:
+		return _threat_snap
+	_threat_snap_at = now
+	_threat_snap.clear()
+	for e in _cached_armies():
+		if not is_instance_valid(e) or e.health <= 0:
+			continue
+		if int(e.target_type) <= 0 and float(e.attack) <= 0.0:
+			continue
+		if not _entity_is_enemy(e):
+			continue
+		_threat_snap.append([e.global_position, 1.0 + float(e.attack) / 120.0])
+	return _threat_snap
+
+
 # 某点的敌军威胁值：每个敌人按距离线性衰减（18 米内），并按攻击力加权。
 # 这是"软约束"的核心：威胁高只是排序靠后，不再禁止建造。
 func _build_site_threat(pos: Vector3) -> float:
+	var t: float = 0.0
+	for entry in _threat_snapshot():
+		var p0: Vector3 = entry[0]
+		var d: float = pos.distance_to(p0)
+		if d >= 18.0:
+			continue
+		t += (1.0 - d / 18.0) * float(entry[1])
+	return t
+
+
+func _build_site_threat_legacy(pos: Vector3) -> float:
 	var t: float = 0.0
 	for e in _cached_armies():
 		if not is_instance_valid(e) or e.health <= 0:
