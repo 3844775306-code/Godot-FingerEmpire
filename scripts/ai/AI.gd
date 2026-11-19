@@ -8541,6 +8541,3 @@ func get_situation_summary() -> Dictionary:
 	d["pipeline"] = _pipeline.debug_snapshot()
 	d["shore"] = {"blocked_moves": _land_blocked_moves, "unstick": _shore_stuck_fixes}
 	return d
-
-
-
