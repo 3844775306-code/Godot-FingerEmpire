@@ -1347,6 +1347,9 @@ func can_afford(unit_id: int) -> bool:
 	if int(unit_id) != 10 and _castle_reserve_active() \
 			and not _can_pay_with_reserve(cost, _castle_reserve_cost()):
 		return false
+	# 军事建筑预算优先：造兵也要给"该建的军事建筑"留钱（农民豁免）
+	if int(unit_id) != 10 and _military_budget_blocks(cost, -1):
+		return false
 	return true
 
 func can_afford_building(building_id: int) -> bool:
@@ -1367,6 +1370,9 @@ func can_afford_building(building_id: int) -> bool:
 		return false
 	# 主城石头护栏：主城没到目标等级前，别把石头花到不够升主城
 	if _castle_guard_blocks(cost, building_id):
+		return false
+	# 军事建筑固定预算：钱要先留给"该建但没建"的军事建筑
+	if _military_budget_blocks(cost, building_id):
 		return false
 	return true
 
@@ -1394,6 +1400,9 @@ func can_afford_upgrade(building_id: int) -> bool:
 					return false
 				# 主城石头护栏（同上）
 				if _castle_guard_blocks(cost, building_id):
+					return false
+				# 军事建筑固定预算（同上）
+				if _military_budget_blocks(cost, building_id):
 					return false
 				return true
 	return false
@@ -2222,6 +2231,9 @@ func _build_gate_reserve(c: Dictionary) -> String:
 	if _castle_guard_blocks(c["cost"], int(c["id"])):
 		_release_build_builder(c, "castle_stone")
 		return "石头留给主城升级"
+	if _military_budget_blocks(c["cost"], int(c["id"])):
+		_release_build_builder(c, "military_budget")
+		return "资源留给军事建筑"
 	_release_build_builder(c, "reserve")
 	return "资源被升级/科技预留"
 
@@ -3432,6 +3444,9 @@ func _decide_stage_5() -> void:
 	_update_resource_pressure(_last_delta)
 	# 最先补"石矿旁仓库"：它决定前期采石效率，也是 2.5 分钟主城升级的钱袋子。
 	_ensure_stone_warehouse()
+	# 军事建筑固定预算：每 60 秒挑一个目标，攒够就优先建。
+	_pick_military_budget_target()
+	_ensure_military_budget_build()
 	# 先保证兵营，再补民居：否则建造请求会被一堆民居/城墙占满，
 	# 出现“资源满仓、12 农民、5 分钟 0 兵营”的停摆。
 	_ensure_military_producer_quota()
@@ -4159,7 +4174,78 @@ var stat_build_first_ok: Dictionary = {}     # id -> 首次成功时间
 var stat_upgrade_try: Dictionary = {}        # id -> 升级尝试
 var stat_upgrade_ok: Dictionary = {}
 var stat_wanted_try: Dictionary = {}
-var stat_wanted_skip: Dictionary = {}         # id -> 升级成功
+var stat_wanted_skip: Dictionary = {}
+# 军事建筑固定预算：每 60 秒挑一个"该建但没建"的军事建筑作为攒钱目标，
+# 其他建造在付款后必须仍能支付它的成本（避免军事建筑永远 no_afford）。
+var _military_target_id: int = -1
+var _next_military_pick_at: float = 0.0
+const MILITARY_BUDGET_INTERVAL: float = 60.0
+const MILITARY_BUDGET_IDS: Array = [24, 29, 52, 42, 54]
+
+func _military_target_count(bid: int) -> int:
+	match int(bid):
+		24: return 2
+		29: return 1
+		52: return 1
+		42: return 1
+		54: return 1
+	return 1
+
+# 每 60 秒挑一个军事建筑作为预算目标；建够/不可解锁就换下一个。
+func _pick_military_budget_target() -> void:
+	if battle == null:
+		return
+	var now: float = float(battle.game_time)
+	if now < _next_military_pick_at:
+		return
+	_next_military_pick_at = now + MILITARY_BUDGET_INTERVAL
+	_military_target_id = -1
+	for bid in MILITARY_BUDGET_IDS:
+		if not _ai_can_build(int(bid)):
+			continue
+		if count_building(int(bid)) >= _military_target_count(int(bid)):
+			continue
+		_military_target_id = int(bid)
+		return
+
+func _military_budget_cost() -> Dictionary:
+	if _military_target_id < 0:
+		return {}
+	var cfg = EntityDatabase.get_config(int(_military_target_id))
+	if cfg.is_empty():
+		return {}
+	return cfg.get("cost", {})
+
+func _military_budget_blocks(cost: Dictionary, building_id: int) -> bool:
+	if _military_target_id < 0:
+		return false
+	if int(building_id) in [20, 28, 22, 21, int(_military_target_id)]:
+		return false
+	var need: Dictionary = _military_budget_cost()
+	if need.is_empty():
+		return false
+	var res: Dictionary = _get_resources()
+	for k in need.keys():
+		if int(res.get(k, 0)) - int(cost.get(k, 0)) < int(need[k]):
+			return true
+	return false
+
+# 军事建筑优先建造：攒够钱就立刻建（排在民居/塔之前）。
+func _ensure_military_budget_build() -> void:
+	if _military_target_id < 0 or battle == null:
+		return
+	var bid: int = int(_military_target_id)
+	if count_building(bid) >= _military_target_count(bid):
+		_military_target_id = -1
+		return
+	if not can_afford_building(bid):
+		return
+	var pos: Vector3 = _get_build_position(bid)
+	if pos == Vector3.ZERO:
+		return
+	if build_building(bid, pos):
+		if count_building(bid) >= _military_target_count(bid):
+			_military_target_id = -1         # id -> 升级成功
 
 # 花费统计：key = "build:<id>" / "upgrade:<id>" / "train:<id>" / "ladder"
 var stat_spend: Dictionary = {}

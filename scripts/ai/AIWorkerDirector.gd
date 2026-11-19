@@ -182,13 +182,16 @@ func _recover_stuck_gatherers(workers: Array) -> void:
 
 func _trim_excess_builders(workers: Array) -> void:
 	var early_boom: bool = _ctx != null and float(_ctx.game_time()) < 480.0
-	var cap: int = clampi(int(ceil(float(workers.size()) * 0.25)), 2, 6 if early_boom else 4)
+	# 与 acquire_builder 的 40% 上限保持一致，否则刚借出去的建造农民会被这里立刻收回。
+	var cap: int = clampi(int(ceil(float(workers.size()) * 0.4)), 3, 10 if early_boom else 8)
 	var building_workers: Array = []
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
 			continue
 		var tgt = w.current_target
-		var on_build_target: bool = tgt is Building and tgt.build_timer > 0.0
+		# 目标可能已经被释放（建筑被拆/单位死亡），先判有效再判类型，
+		# 否则会报 "Left operand of 'is' is a previously freed instance"。
+		var on_build_target: bool = tgt != null and is_instance_valid(tgt) and tgt is Building and tgt.build_timer > 0.0
 		if String(w.current_order) == "build" or on_build_target:
 			building_workers.append(w)
 	if building_workers.size() <= cap:
@@ -219,7 +222,9 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 	var early_boom: bool = _ctx != null and float(_ctx.game_time()) < 480.0
 	# 建造者上限 40%（原来 25%）：8 个农民时只能派 2 人，5 个工地根本不够，
 	# 实测出现 255 次"想救停工工地但拿不到农民"。最少 3 人、最多 8 人（前期）。
-	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.4)), 3, 8 if early_boom else 6)
+	# 建造者上限 = 40%（约等于 15 采集 : 10 建造 的 3:2 比例），硬顶 10，
+	# 保证 5~6 个工地同时在建时每个工地都有农民。
+	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.4)), 3, 10 if early_boom else 8)
 	# 资源富余时把更多农民转成建造者：钱花不出去时，采集的边际收益是 0，
 	# 把一半农民压到工地才能把资源换成建筑（硬顶 12，保留一半采集）。
 	if _ctx != null and _ctx.rich_throughput():
@@ -653,15 +658,13 @@ func _count_dedicated_builders(workers: Array = []) -> int:
 	return n
 
 func _worker_target_count() -> int:
-	# 测试模式（资源上限百万）也沿用常规目标 15：
-	# 曾经设 24，结果人口上限只有 20，农民永远补不到 24 → AI 卡在 PRODUCTION
-	# 阶段（该阶段不建民居）→ 整局不出兵。
+	# 农民目标 25 = 15 采集 + 10 建造（3:2）。建造者上限同步放宽到 10（40%），
+	# 这样 5~6 个工地同时在建时也不会全部等农民（实测"在建上限"477 次拒绝）。
 	if _ctx != null and _ctx.test_mode_rich():
-		return 15
-	# 发展期也补到 15：旧逻辑发展期上限 12，玩家会看到 AI 正好卡在 12 个农民。
+		return 25
 	if _phase_v() >= 1:
-		return 15
-	return 8
+		return 25
+	return 12
 
 func _worker_floor_count() -> int:
 	if _phase_v() >= 2:

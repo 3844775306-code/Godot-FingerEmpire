@@ -357,7 +357,7 @@ func _init_data():
 	# ==================== 重装武器厂 (ID 29) ====================
 		{
 			"id": 29, "type": 1, "name": "重装武器厂", "team": 0,
-			"cost": {"wood": 150, "stone": 200, "oil": 100},
+			"cost": {"wood": 150, "stone": 200, "gold": 100},
 			"max_health": 600, "melee_armor": 9, "shield_armor": 9, "body_radius": 1.0,
 			"produces": [
 				{ "unit_id": 36, "cooldown": 12.0, "queue_limit": 5 },
