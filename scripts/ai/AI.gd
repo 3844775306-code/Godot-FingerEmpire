@@ -128,6 +128,8 @@ var _econ_metric_gathered_start: float = 0.0
 var _econ_metric_overflow_start: int = 0
 var _econ_metric_timer: float = 0.0
 var _econ_metric_cache: Dictionary = {}
+# 最近 10 秒采集样本，用于计算实时采集速度（不是整局累计平均）。
+var _econ_gather_samples: Array = []
 var _territory_timer: float = 120.0
 var _hunt_target = null
 var _hunt_target_id: int = -1
@@ -2477,6 +2479,7 @@ func _update_economy_metrics(delta: float) -> void:
 		_econ_metric_gathered_start = float(totals.get("gathered", 0.0))
 		_econ_metric_overflow_start = int(battle.get_resource_overflow_for(my_peer_id, my_team)) \
 				if battle.has_method("get_resource_overflow_for") else 0
+		_econ_gather_samples = [{"t": gt, "v": float(totals.get("gathered", 0.0))}]
 		return
 	var dt: float = maxf(0.0, gt - _econ_metric_last_t)
 	_econ_metric_last_t = gt
@@ -2490,6 +2493,17 @@ func _update_economy_metrics(delta: float) -> void:
 		_econ_metric_tension_sec += dt
 	var spent_now: float = float(totals.get("spent", 0.0))
 	var gathered_now: float = float(totals.get("gathered", 0.0))
+	_econ_gather_samples.append({"t": gt, "v": gathered_now})
+	# 保留最近 10 秒窗口；额外保留一个更早样本作为分母端点。
+	while _econ_gather_samples.size() > 2 \
+			and gt - float(_econ_gather_samples[1].get("t", gt)) >= 10.0:
+		_econ_gather_samples.pop_front()
+	var live_gather: float = 0.0
+	if _econ_gather_samples.size() >= 2:
+		var first: Dictionary = _econ_gather_samples[0]
+		var span: float = gt - float(first.get("t", gt))
+		if span > 0.001:
+			live_gather = (gathered_now - float(first.get("v", gathered_now))) / span
 	var overflow_now: int = int(battle.get_resource_overflow_for(my_peer_id, my_team)) \
 			if battle.has_method("get_resource_overflow_for") else 0
 	var active: float = maxf(_econ_metric_active_sec, 0.001)
@@ -2502,7 +2516,8 @@ func _update_economy_metrics(delta: float) -> void:
 		"spent": spent_now - _econ_metric_spent_start,
 		"conversion_rate": (spent_now - _econ_metric_spent_start) / active,
 		"gathered": gathered_now - _econ_metric_gathered_start,
-		"gather_rate": (gathered_now - _econ_metric_gathered_start) / active,
+		# 实时采集速度：最近 10 秒平均每秒采集量。
+		"gather_rate": live_gather,
 	}
 
 func get_economy_metrics() -> Dictionary:
@@ -5729,7 +5744,29 @@ func _process_line_4():
 			# 上限从 30 提到 40：后期野战兵常常多于 30，剩下的人一直待命
 			attack_move(target.global_position, 40)
 
+# 渔船(14)只采石油。_process_line_5 以前只负责造渔船，从没给它派过采集目标，
+# 所以 AI 油田即使有船也永远是 0 石油。这里每轮把空闲渔船派到最近油井。
+func _assign_fishing_boats() -> void:
+	if battle == null:
+		return
+	for entity in battle.entities.get_children():
+		if not (entity is Army) or entity.health <= 0:
+			continue
+		if int(entity.entity_id) != 14 or not entity_belongs_to_me(entity):
+			continue
+		if _is_held_by_garrison(entity):
+			continue
+		var tgt = entity.current_target
+		if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
+			continue
+		if String(entity.current_order) in ["gather", "deliver"]:
+			continue
+		var oil_target = find_best_resource_for_worker(entity, {"oil": 100})
+		if oil_target != null:
+			entity.gather_at(oil_target)
+
 func _process_line_5():
+	_assign_fishing_boats()
 	var shipyards = []
 	for e in battle.entities.get_children():
 		if e is Building and e.entity_id == 23 and e.health > 0 and e.build_timer <= 0 and entity_belongs_to_me(e):
