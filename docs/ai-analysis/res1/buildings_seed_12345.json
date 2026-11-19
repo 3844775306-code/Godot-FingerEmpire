@@ -1,0 +1,1257 @@
+{
+  "buildings": [
+    {
+      "id": 20,
+      "lv": 1,
+      "owner": 1,
+      "team": 1,
+      "under": false,
+      "x": -36.0,
+      "z": 29.0
+    },
+    {
+      "id": 20,
+      "lv": 3,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": 1.0,
+      "z": 36.0
+    },
+    {
+      "id": 20,
+      "lv": 3,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 31.0,
+      "z": 18.0
+    },
+    {
+      "id": 20,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -31.0,
+      "z": -22.0
+    },
+    {
+      "id": 20,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 2.0,
+      "z": -11.0
+    },
+    {
+      "id": 20,
+      "lv": 3,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 38.0,
+      "z": -37.0
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -31.2,
+      "z": -30.0
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -5.4,
+      "z": 40.8
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 5.4,
+      "z": -18.3
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 46.0,
+      "z": -37.7
+    },
+    {
+      "id": 41,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 5.0,
+      "z": -39.0
+    },
+    {
+      "id": 27,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -12.0,
+      "z": -41.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": -1,
+      "team": 2,
+      "under": false,
+      "x": 41.0,
+      "z": 44.0
+    },
+    {
+      "id": 41,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -4.0,
+      "z": -39.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -2.7,
+      "z": 43.1
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": 0.0,
+      "z": 43.9
+    },
+    {
+      "id": 22,
+      "lv": 2,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 39.0,
+      "z": 24.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -28.2,
+      "z": -31.6
+    },
+    {
+      "id": 22,
+      "lv": 2,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 12.5,
+      "z": -19.5
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 8.4,
+      "z": -15.8
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 2.4,
+      "z": -19.0
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 41.4,
+      "z": 12.1
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 44.9,
+      "z": 10.1
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 44.8,
+      "z": -32.7
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -27.2,
+      "z": -29.1
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 42.4,
+      "z": -43.7
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -17.0,
+      "z": -14.3
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -6.6,
+      "z": 38.4
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 37.8,
+      "z": 10.6
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 42.6,
+      "z": 14.8
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 36.8,
+      "z": -44.9
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 2.5,
+      "z": -21.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 33.6,
+      "z": -43.7
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 2.6,
+      "z": -23.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -21.6,
+      "z": -4.4
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -7.0,
+      "z": 35.6
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -14.7,
+      "z": -42.2
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 45.5,
+      "z": -44.5
+    },
+    {
+      "id": 22,
+      "lv": 2,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 5.0,
+      "z": -27.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 47.9,
+      "z": -35.4
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -2.3,
+      "z": 45.5
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -24.9,
+      "z": -27.2
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -21.4,
+      "z": -24.7
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -19.4,
+      "z": -25.2
+    },
+    {
+      "id": 22,
+      "lv": 2,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": -2.3,
+      "z": -14.5
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 36.0,
+      "z": -46.8
+    },
+    {
+      "id": 22,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 23.5,
+      "z": -46.0
+    },
+    {
+      "id": 22,
+      "lv": 2,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 46.5,
+      "z": 29.0
+    },
+    {
+      "id": 22,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -34.0,
+      "z": -36.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 45.1,
+      "z": -40.7
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": true,
+      "x": 3.1,
+      "z": -31.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 36.0,
+      "z": 11.8
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -4.0,
+      "z": 29.8
+    },
+    {
+      "id": 23,
+      "lv": 3,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 33.7,
+      "z": -40.9
+    },
+    {
+      "id": 22,
+      "lv": 2,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": -9.0,
+      "z": -10.1
+    },
+    {
+      "id": 24,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 9.5,
+      "z": -23.5
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 21.8,
+      "z": -13.6
+    },
+    {
+      "id": 25,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 2.0,
+      "z": 4.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 4.6,
+      "z": -22.7
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 19.7,
+      "z": -20.3
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 33.7,
+      "z": -15.2
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 40.7,
+      "z": 30.7
+    },
+    {
+      "id": 25,
+      "lv": 3,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 46.0,
+      "z": 18.0
+    },
+    {
+      "id": 41,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 2.4,
+      "z": 32.0
+    },
+    {
+      "id": 27,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 48.0,
+      "z": -47.0
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 46.0,
+      "z": 6.8
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": 15.3,
+      "z": 28.9
+    },
+    {
+      "id": 25,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -5.2,
+      "z": 45.6
+    },
+    {
+      "id": 22,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": 3.5,
+      "z": 45.5
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 28.0,
+      "z": -47.0
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": true,
+      "x": -19.0,
+      "z": -22.0
+    },
+    {
+      "id": 25,
+      "lv": 2,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -28.5,
+      "z": -2.0
+    },
+    {
+      "id": 25,
+      "lv": 2,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -23.5,
+      "z": 0.5
+    },
+    {
+      "id": 64,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": true,
+      "x": -12.0,
+      "z": -41.0
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": true,
+      "x": -20.4,
+      "z": -27.7
+    },
+    {
+      "id": 24,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": -13.0,
+      "z": -13.5
+    },
+    {
+      "id": 26,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": -8.0,
+      "z": -23.5
+    },
+    {
+      "id": 29,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": true,
+      "x": -17.3,
+      "z": -7.0
+    },
+    {
+      "id": 27,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 41.0,
+      "z": 25.5
+    },
+    {
+      "id": 27,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 43.1,
+      "z": 27.1
+    },
+    {
+      "id": 24,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 46.5,
+      "z": 34.0
+    },
+    {
+      "id": 26,
+      "lv": 2,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 41.0,
+      "z": 5.5
+    },
+    {
+      "id": 22,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -32.9,
+      "z": -19.2
+    },
+    {
+      "id": 24,
+      "lv": 3,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -4.0,
+      "z": 33.5
+    },
+    {
+      "id": 25,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": -12.6,
+      "z": 47.4
+    },
+    {
+      "id": 24,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -26.0,
+      "z": -4.5
+    },
+    {
+      "id": 22,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": true,
+      "x": 20.4,
+      "z": -37.5
+    },
+    {
+      "id": 29,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -31.0,
+      "z": -34.5
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 41.6,
+      "z": -21.4
+    },
+    {
+      "id": 25,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 15.5,
+      "z": -39.5
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 25.5,
+      "z": -29.5
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 30.5,
+      "z": -29.5
+    },
+    {
+      "id": 41,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 22.2,
+      "z": -19.4
+    },
+    {
+      "id": 52,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": true,
+      "x": 7.4,
+      "z": -36.5
+    },
+    {
+      "id": 22,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 24.3,
+      "z": -18.6
+    },
+    {
+      "id": 27,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 2.0,
+      "z": -16.0
+    },
+    {
+      "id": 24,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 46.5,
+      "z": 21.5
+    },
+    {
+      "id": 27,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 48.0,
+      "z": 11.0
+    },
+    {
+      "id": 27,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 48.0,
+      "z": 13.0
+    },
+    {
+      "id": 64,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 2.0,
+      "z": -16.0
+    },
+    {
+      "id": 24,
+      "lv": 3,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": 3.5,
+      "z": 41.0
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": 8.6,
+      "z": 33.4
+    },
+    {
+      "id": 29,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": true,
+      "x": -1.5,
+      "z": 41.0
+    },
+    {
+      "id": 25,
+      "lv": 2,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -31.0,
+      "z": 3.0
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -17.9,
+      "z": -44.5
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -26.0,
+      "z": -9.5
+    },
+    {
+      "id": 29,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -31.0,
+      "z": -47.0
+    },
+    {
+      "id": 24,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 18.0,
+      "z": -42.0
+    },
+    {
+      "id": 26,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 33.0,
+      "z": -47.0
+    },
+    {
+      "id": 24,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 45.5,
+      "z": -47.0
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": true,
+      "x": -18.0,
+      "z": -11.6
+    },
+    {
+      "id": 27,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 1.0,
+      "z": -17.0
+    },
+    {
+      "id": 27,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 6.0,
+      "z": -15.0
+    },
+    {
+      "id": 29,
+      "lv": 2,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 21.0,
+      "z": 30.5
+    },
+    {
+      "id": 22,
+      "lv": 2,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 7.4,
+      "z": 47.0
+    },
+    {
+      "id": 52,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": 6.0,
+      "z": 43.5
+    },
+    {
+      "id": 21,
+      "lv": 3,
+      "owner": 1000,
+      "team": 1,
+      "under": false,
+      "x": 8.8,
+      "z": 37.8
+    },
+    {
+      "id": 24,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -31.0,
+      "z": -4.5
+    },
+    {
+      "id": 22,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -24.5,
+      "z": -46.0
+    },
+    {
+      "id": 23,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": true,
+      "x": 19.0,
+      "z": -34.0
+    },
+    {
+      "id": 42,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": true,
+      "x": -37.9,
+      "z": -1.7
+    },
+    {
+      "id": 24,
+      "lv": 3,
+      "owner": 2000,
+      "team": 0,
+      "under": false,
+      "x": -36.0,
+      "z": -4.5
+    },
+    {
+      "id": 29,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 21.2,
+      "z": -43.4
+    },
+    {
+      "id": 26,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 47.2,
+      "z": -17.2
+    },
+    {
+      "id": 29,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": false,
+      "x": 46.0,
+      "z": -22.7
+    },
+    {
+      "id": 42,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 46.8,
+      "z": -42.4
+    },
+    {
+      "id": 42,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": false,
+      "x": 2.4,
+      "z": -36.5
+    },
+    {
+      "id": 8,
+      "lv": 1,
+      "owner": 2001,
+      "team": 0,
+      "under": true,
+      "x": 48.0,
+      "z": 9.9
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 27.6,
+      "z": 27.4
+    },
+    {
+      "id": 8,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 49.1,
+      "z": 11.0
+    },
+    {
+      "id": 25,
+      "lv": 3,
+      "owner": 2001,
+      "team": 0,
+      "under": true,
+      "x": 28.7,
+      "z": -22.7
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": false,
+      "x": 32.1,
+      "z": 25.9
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": true,
+      "x": 27.4,
+      "z": 29.5
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1001,
+      "team": 1,
+      "under": true,
+      "x": 12.4,
+      "z": 47.0
+    },
+    {
+      "id": 22,
+      "lv": 2,
+      "owner": 1001,
+      "team": 1,
+      "under": true,
+      "x": 30.3,
+      "z": 23.7
+    },
+    {
+      "id": 28,
+      "lv": 1,
+      "owner": 1000,
+      "team": 1,
+      "under": true,
+      "x": 19.2,
+      "z": 27.6
+    },
+    {
+      "id": 52,
+      "lv": 1,
+      "owner": 2000,
+      "team": 0,
+      "under": true,
+      "x": -43.5,
+      "z": -4.5
+    },
+    {
+      "id": 25,
+      "lv": 2,
+      "owner": 2000,
+      "team": 0,
+      "under": true,
+      "x": -21.0,
+      "z": 5.5
+    },
+    {
+      "id": 52,
+      "lv": 1,
+      "owner": 2002,
+      "team": 0,
+      "under": true,
+      "x": 3.0,
+      "z": -42.0
+    }
+  ],
+  "seed": 12345,
+  "t": 600.971358
+}
