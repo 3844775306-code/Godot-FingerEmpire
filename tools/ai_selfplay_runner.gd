@@ -301,6 +301,21 @@ func _peer_row(ai) -> Dictionary:
 	row["comp"] = ";".join(comp_parts)
 	var _c = ai.get_peer_castle(ai.my_peer_id)
 	row["castle_lv"] = int(_c.upgrade_level) if _c != null else 0
+	var _ps: Dictionary = ai.produce_stats() if ai.has_method("produce_stats") else {}
+	row["pm_calls"] = int(_ps.get("pm_calls", 0))
+	row["pm_attempts"] = int(_ps.get("pm_attempts", 0))
+	var _pms: Dictionary = _ps.get("pm_skip", {})
+	row["pm_pop_full"] = int(_pms.get("pop_full", 0))
+	row["pm_at_target"] = int(_pms.get("at_target", 0))
+	row["pm_no_cost"] = int(_pms.get("no_cost", 0))
+	row["prod_calls"] = int(_ps.get("calls", 0))
+	row["prod_ok"] = int(_ps.get("ok", 0))
+	var _pf: Dictionary = _ps.get("fail", {})
+	for _code in ["type_cap", "locked", "no_cost", "reserved", "cap", "no_merchant", "no_queue", "unknown"]:
+		row["pr_" + _code] = int(_pf.get(_code, 0))
+	var _pop: Dictionary = ai._get_population() if ai.has_method("_get_population") else {}
+	row["pop_cur"] = int(_pop.get("current", 0))
+	row["pop_max"] = int(_pop.get("max", 0))
 	var _bs: Dictionary = ai.build_stats() if ai.has_method("build_stats") else {}
 	row["place_calls"] = int(_bs.get("place_calls", 0))
 	row["place_found"] = int(_bs.get("place_found", 0))
@@ -462,7 +477,7 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 		f.close()
 	var p: FileAccess = FileAccess.open(peers_path, FileAccess.WRITE)
 	if p != null:
-		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,econ_army_conv,econ_civil_conv,oil,boats,fail_counts,first_infantry,castle3,first_siege,first_oil,army20,army40,army60,comp,castle_lv,barracks_lv,place_calls,place_found,foundations,pf_map,pf_terrain,pf_space,pf_vision,pf_overlap,pf_scan")
+		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,econ_army_conv,econ_civil_conv,oil,boats,fail_counts,first_infantry,castle3,first_siege,first_oil,army20,army40,army60,comp,castle_lv,barracks_lv,place_calls,place_found,foundations,pf_map,pf_terrain,pf_space,pf_vision,pf_overlap,pf_scan,pm_calls,pm_attempts,pm_pop_full,pm_at_target,pm_no_cost,prod_calls,prod_ok,pr_type_cap,pr_locked,pr_no_cost,pr_reserved,pr_cap,pr_no_merchant,pr_no_queue,pr_unknown,pop_cur,pop_max")
 		for r in rows:
 			for pr in r["peers"]:
 				var vals: Array = [
@@ -482,6 +497,10 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]), int(pr["econ_overflow"]), "%.3f" % float(pr["econ_tension"]), "%.3f" % float(pr["econ_conv"]), "%.3f" % float(pr["econ_gather"]), "%.3f" % float(pr["econ_army_conv"]), "%.3f" % float(pr["econ_civil_conv"]), int(pr["oil"]), int(pr["boats"]), String(pr["fail_counts"]), "%.1f" % float(pr["first_infantry"]), "%.1f" % float(pr["castle3"]), "%.1f" % float(pr["first_siege"]), "%.1f" % float(pr["first_oil"]), "%.1f" % float(pr["army20"]), "%.1f" % float(pr["army40"]), "%.1f" % float(pr["army60"]), String(pr["comp"]), int(pr["castle_lv"]), int(pr["barracks_lv"]),
 					int(pr["place_calls"]), int(pr["place_found"]), int(pr["foundations"]),
 					int(pr["pf_map"]), int(pr["pf_terrain"]), int(pr["pf_space"]), int(pr["pf_vision"]), int(pr["pf_overlap"]), int(pr["pf_scan"]),
+					int(pr["pm_calls"]), int(pr["pm_attempts"]), int(pr["pm_pop_full"]), int(pr["pm_at_target"]), int(pr["pm_no_cost"]),
+					int(pr["prod_calls"]), int(pr["prod_ok"]),
+					int(pr["pr_type_cap"]), int(pr["pr_locked"]), int(pr["pr_no_cost"]), int(pr["pr_reserved"]), int(pr["pr_cap"]), int(pr["pr_no_merchant"]), int(pr["pr_no_queue"]), int(pr["pr_unknown"]),
+					int(pr["pop_cur"]), int(pr["pop_max"]),
 				]
 				var parts := PackedStringArray()
 				for v in vals:

@@ -1395,10 +1395,12 @@ func can_afford_upgrade(building_id: int) -> bool:
 const MAX_MILITARY_PER_TYPE: int = 10
 
 func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
+	stat_produce_calls += 1
 	# 军事单位每种最多 10 个；计数包含生产队列里尚未出来的单位。
 	var _cap_cfg: Dictionary = EntityDatabase.get_config(unit_id)
 	if int(_cap_cfg.get("target_type", 0)) > 0 and count_unit(unit_id) >= MAX_MILITARY_PER_TYPE:
 		_last_produce_reject = "type_cap"
+		stat_produce_fail["type_cap"] = int(stat_produce_fail.get("type_cap", 0)) + 1
 		_log_ai_failure("生产", String(_cap_cfg.get("name", unit_id)), "已达单兵种上限10", "produce:%d" % unit_id)
 		return false
 	var _trace_seq: int = AITraceScript.command("recruit", "produce_unit", {"unit": unit_id, "rule": trace_rule})
@@ -1406,12 +1408,16 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	var _trace_ok: bool = _produce_unit_impl(unit_id)
 	AITraceScript.result(_trace_seq, _trace_ok, _last_produce_reject if not _trace_ok else "", {"unit": unit_id})
 	if _trace_ok:
+		stat_produce_ok += 1
+		stat_produced_units[int(unit_id)] = int(stat_produced_units.get(int(unit_id), 0)) + 1
 		var cfg := EntityDatabase.get_config(unit_id)
 		if _is_land_combat_unit(unit_id):
 			for ck in cfg.get("cost", {}):
 				_econ_metric_military_spent += float(cfg["cost"][ck])
 		_log_ai_command("生产", String(cfg.get("name", unit_id)), "produce:%d" % unit_id)
 	else:
+		var code: String = _last_produce_reject if _last_produce_reject != "" else "unknown"
+		stat_produce_fail[code] = int(stat_produce_fail.get(code, 0)) + 1
 		var cfg2 := EntityDatabase.get_config(unit_id)
 		var reason := _produce_reject_text(_last_produce_reject)
 		_log_ai_failure("生产", String(cfg2.get("name", unit_id)), reason, "produce:%d" % unit_id)
@@ -2661,6 +2667,14 @@ func _state_production(_delta):
 				var castle = get_peer_castle(my_peer_id)
 				if castle and castle.upgrade_level >= 1:
 					production_step = 1
+		# PRODUCTION 阶段也要补民居/早兵：否则人口上限只有 20 时农民补不满，
+		# 阶段永远推进不了，AI 整局不出兵（百万资源压测暴露的卡死）。
+		_ensure_house_quota()
+		if battle != null and float(battle.game_time) >= 45.0:
+			_process_line_military()
+		# 兜底：哪怕农民没补满，2 分钟后也必须进入 DEVELOPMENT。
+		if battle != null and float(battle.game_time) >= 120.0:
+			phase = Phase.DEVELOPMENT
 	elif production_step == 1:
 		# 船坞/渔船/仓库都只是可选开局动作，任何一项失败都不能让 AI 永远停在 PRODUCTION
 		if count_building(23) < 1 and _ai_can_build(23) and can_afford_building(23):
@@ -3826,6 +3840,14 @@ var stat_place_calls: int = 0
 var stat_place_found: int = 0
 var stat_place_fail: Dictionary = {"map": 0, "terrain": 0, "space": 0, "vision": 0, "threat": 0, "overlap": 0}
 var stat_foundations: int = 0
+# 生产统计：调用次数 / 成功次数 / 各类失败原因（按拒绝码）
+var stat_produce_calls: int = 0
+var stat_produce_ok: int = 0
+var stat_produce_fail: Dictionary = {}
+var stat_produced_units: Dictionary = {}
+var stat_pm_calls: int = 0
+var stat_pm_attempts: int = 0
+var stat_pm_skip: Dictionary = {}
 var _stat_minute: int = -1
 var stat_history: Array = []      # 每分钟一条：{t, calls, found, foundations, fail...}
 
@@ -3891,6 +3913,17 @@ func _ensure_outpost_kit() -> void:
 		if build_building(int(bid), pos):
 			return
 
+
+func produce_stats() -> Dictionary:
+	return {
+		"calls": stat_produce_calls,
+		"ok": stat_produce_ok,
+		"fail": stat_produce_fail.duplicate(),
+		"units": stat_produced_units.duplicate(),
+		"pm_calls": stat_pm_calls,
+		"pm_attempts": stat_pm_attempts,
+		"pm_skip": stat_pm_skip.duplicate(),
+	}
 
 func build_stats() -> Dictionary:
 	return {
@@ -6030,6 +6063,8 @@ func _train_overflow_units() -> void:
 	var budget: int = RESOURCE_PRESSURE_TRAIN_BURST
 	if GameSettings.fast_mode:
 		budget += 1
+	if _rich_throughput():
+		budget = maxi(budget, 3)
 	for u_id in get_counter_priority():
 		if budget <= 0:
 			return
@@ -6201,26 +6236,36 @@ func _try_produce_emergency_defender() -> bool:
 	return false
 
 func _process_line_military():
+	stat_pm_calls += 1
 	# 资源已经压满、兵营也有，但军队仍低于 10 时，说明 AI 被别的逻辑
 	# （投石机攒钱、错误兵种目标、守军/队列判断）卡住了。先强制补最便宜的
 	# 可训练兵种，避免“资源满仓却不出兵”。
-	if _emergency_army_stalled() and _try_produce_emergency_defender():
-		return
+	if _emergency_army_stalled():
+		stat_pm_skip["emergency"] = int(stat_pm_skip.get("emergency", 0)) + 1
+		if _try_produce_emergency_defender():
+			stat_pm_attempts += 1
+			return
 	# 59优先排产；如果已经解锁但资源不够，进入短暂攒钱模式，避免普通兵种把资源吃干
 	if _try_produce_trebuchet():
+		stat_pm_attempts += 1
 		return
 	if _trebuchet_reserve_active():
+		stat_pm_skip["trebuchet_reserve"] = int(stat_pm_skip.get("trebuchet_reserve", 0)) + 1
 		return
 	# 人口满时先补民居，否则 AI 会一直卡在上限，看起来像“不会造房、也不出兵”
 	if not _can_train_unit_with_queue():
+		stat_pm_skip["pop_full"] = int(stat_pm_skip.get("pop_full", 0)) + 1
 		_process_line_3()
 		if not _can_train_unit_with_queue():
 			return
 	# 主城升到 2 级后补 1 个侦察兵探图；死亡后按冷却补回。
 	if _try_produce_scout():
+		stat_pm_attempts += 1
 		return
 	var priority = get_counter_priority()
-	var train_budget: int = RESOURCE_PRESSURE_TRAIN_BURST if _resource_critical() else 1
+	# 富资源/测试模式：每轮多补几个。决策轮次本来就少（实体多时 think 间隔会拉长），
+	# 每轮只补 1 个会让"百万资源 + 空人口"也出不了兵。
+	var train_budget: int = 3 if _rich_throughput() else (RESOURCE_PRESSURE_TRAIN_BURST if _resource_critical() else 1)
 	for u_id in priority:
 		if u_id in SUPPORT_UNIT_IDS:
 			continue
@@ -6228,6 +6273,15 @@ func _process_line_military():
 		if u_id in [5, TRADE_CART_ID]:
 			continue
 		var unit_target: int = _field_army_target_for(int(u_id))
+		if count_unit(u_id) >= unit_target:
+			stat_pm_skip["at_target"] = int(stat_pm_skip.get("at_target", 0)) + 1
+			continue
+		if not can_afford(u_id):
+			stat_pm_skip["no_cost"] = int(stat_pm_skip.get("no_cost", 0)) + 1
+			continue
+		if not _can_train_unit_with_queue():
+			stat_pm_skip["pop_full2"] = int(stat_pm_skip.get("pop_full2", 0)) + 1
+			continue
 		if count_unit(u_id) < unit_target and can_afford(u_id) and _can_train_unit_with_queue():
 			# 普通情况每轮补 1 个；资源临界满仓时一次多排几个，尽快把收入转成兵力。
 			var trained: int = 0

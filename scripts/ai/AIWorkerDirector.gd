@@ -651,9 +651,11 @@ func _count_dedicated_builders(workers: Array = []) -> int:
 	return n
 
 func _worker_target_count() -> int:
-	# 测试模式（资源上限百万）：农民拉满到 24，用来压测建造/采集吞吐上限。
+	# 测试模式（资源上限百万）也沿用常规目标 15：
+	# 曾经设 24，结果人口上限只有 20，农民永远补不到 24 → AI 卡在 PRODUCTION
+	# 阶段（该阶段不建民居）→ 整局不出兵。
 	if _ctx != null and _ctx.test_mode_rich():
-		return 24
+		return 15
 	# 发展期也补到 15：旧逻辑发展期上限 12，玩家会看到 AI 正好卡在 12 个农民。
 	if _phase_v() >= 1:
 		return 15
