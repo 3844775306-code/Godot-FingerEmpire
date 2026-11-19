@@ -79,6 +79,18 @@ static func milestones() -> Array:
 static func entries() -> Array:
 	return [
 		{
+			"version": "v4.2.15",
+			"date": "2026-11-20",
+			"title": "矿点人数限制测试",
+			"items": [
+				"测试：取消矿点周围人数限制，允许更多农民集中采矿。",
+				"数据：3v3中赶路占比约57%~70%，与取消前相比没有明显下降。",
+				"结论：赶路主要不是矿点争抢造成的，而是资源点距离与异步寻路排队。",
+				"观察：卡住明细仍以gather_path_pending和build_path_pending为主。",
+				"后续：优先优化寻路请求合并/缓存与就近可达资源分配。",
+			],
+		},
+		{
 			"version": "v4.2.14",
 			"date": "2026-11-20",
 			"title": "AI农民效率优化",
