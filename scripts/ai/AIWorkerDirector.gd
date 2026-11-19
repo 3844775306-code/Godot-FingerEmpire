@@ -479,6 +479,13 @@ func _classify(worker, now: float) -> int:
 		return ROLE_GARRISON
 	if worker.has_meta("ai_dedicated_builder"):
 		return ROLE_BUILDER
+	var order: String = String(worker.current_order)
+	# 空任务但残留 current_target 的农民以前会被误算成采集/建造，
+	# 玩家点开看到“空闲”，统计里却不算空闲。空 order 一律先按空闲处理。
+	if order == "" or order == "idle":
+		if _builder_reservations.has(worker.get_instance_id()):
+			return ROLE_BUILDER
+		return ROLE_IDLE
 	var tgt = worker.current_target
 	if String(worker.current_order) == "build":
 		return ROLE_BUILDER
@@ -628,7 +635,11 @@ func _assign_idle(workers: Array) -> void:
 			continue
 		if w.has_meta("ai_flee_until"):
 			w.remove_meta("ai_flee_until")
-		if w.current_target == null and w.current_order == "":
+		if String(w.current_order) == "" or String(w.current_order) == "idle":
+			# 有些空闲农民会残留 current_target；直接重新找资源，让它真正动起来。
+			if w.current_target != null:
+				w.current_target = null
+				w._work_target_id = -1
 			var weights: Dictionary = _ctx.worker_resource_weights()
 			if weights.is_empty():
 				continue

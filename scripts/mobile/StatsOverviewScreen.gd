@@ -201,13 +201,16 @@ func _detail_scan(bm: Node, owner: int, team: int, peer_id: int) -> Dictionary:
 				var order := String(e.get("current_order"))
 				var work_id := _i(e.get("_work_target_id"))
 				var rk := _worker_resource_type(e)
-				if order == "build" or work_id != -1:
+				var building_target = e.get("current_target")
+				var actively_building: bool = order == "build" \
+						or (work_id != -1 and building_target is Building and building_target.build_timer > 0.0)
+				if actively_building:
 					workers["building"] = int(workers["building"]) + 1
+				elif order == "" or order == "idle":
+					workers["idle"] = int(workers["idle"]) + 1
 				elif rk != "":
 					var g: Dictionary = workers["gather"]
 					g[rk] = int(g.get(rk, 0)) + 1
-				elif order == "" or order == "idle":
-					workers["idle"] = int(workers["idle"]) + 1
 	return {"units": units, "buildings": buildings, "under_construction": under_construction,
 		"workers": workers}
 
