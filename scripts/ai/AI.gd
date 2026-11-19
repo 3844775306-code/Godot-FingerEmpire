@@ -153,6 +153,7 @@ var _eff_idle_sec: float = 0.0
 var _eff_active_sec: float = 0.0
 var _eff_travel_sec: float = 0.0
 var _eff_stuck_sec: float = 0.0
+var _eff_stuck_reasons: Dictionary = {}
 var _territory_timer: float = 120.0
 var _hunt_target = null
 var _hunt_target_id: int = -1
@@ -1468,6 +1469,9 @@ func _build_backoff_seconds(reason: String) -> float:
 		return 0.0
 	if reason.contains("附近有敌军"):
 		return 0.0
+	# 选址失败最常见（410 次），锁 1 秒会让尝试量被白白压掉，缩到 0.5 秒。
+	if reason.contains("没有合法位置") or reason.contains("没有合法建造位置"):
+		return 0.5
 	return 1.0
 
 func _wanted_skip(building_id: int, reason: String) -> void:
@@ -3124,6 +3128,22 @@ func _sample_worker_efficiency(dt: float) -> void:
 			_eff_travel_sec += dt
 		else:
 			_eff_stuck_sec += dt
+			var reason: String = order
+			if tgt == null or not is_instance_valid(tgt):
+				reason += "_no_target"
+			else:
+				var mv = e.get("_movement")
+				var dist: float = e._combat_edge_distance(tgt) if e.has_method("_combat_edge_distance") \
+						else e.global_position.distance_to(tgt.global_position)
+				if mv != null and mv.astar_path.is_empty() and not bool(mv._pending_path):
+					reason += "_no_path"
+				elif mv != null and bool(mv.move_path_failed):
+					reason += "_path_failed"
+				elif dist > 3.5:
+					reason += "_far_stationary"
+				else:
+					reason += "_near_stationary"
+			_eff_stuck_reasons[reason] = float(_eff_stuck_reasons.get(reason, 0.0)) + dt
 
 func _update_economy_metrics(delta: float) -> void:
 	_econ_metric_timer -= delta
@@ -3206,6 +3226,7 @@ func _update_economy_metrics(delta: float) -> void:
 			"work_efficiency": _eff_active_sec / work_total,
 			"stuck_rate": _eff_stuck_sec / work_total,
 			"travel_rate": _eff_travel_sec / work_total,
+			"stuck_breakdown": _eff_stuck_reasons.duplicate(),
 		},
 	}
 
@@ -3904,6 +3925,10 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 	# 缓存为空：只做一次有界扫描（最多 40 个候选点），同时请求后台补缓存。
 	# 完整批量收集挪到 _tick_placement_cache 的独立节拍里，避免决策帧出现长扫描。
 	var found: Vector3 = _scan_at(near_pos, _build_scan_offsets(), building_id, radius, gap, half, buildings, armies, 50)
+	if found == Vector3.ZERO:
+		# 放宽模式：允许建在"视野边缘外"（靠城墙/前哨遮挡）并压缩间距到 6 折，
+		# 用来解决"基地排满后没有合法位置"（实测 410 次）。
+		found = _scan_at(near_pos, _build_scan_offsets(), building_id, radius, gap, half, buildings, armies, 40, true)
 	_request_placement_cache(int(building_id))
 	if found != Vector3.ZERO:
 		stat_place_found += 1
@@ -4023,7 +4048,7 @@ func _scan_around(center: Vector3, building_id: int, radius: float, gap: float, 
 
 # 在 center 周围扫描候选点；返回最佳位置（威胁评分最低），找不到返回 ZERO。
 func _scan_at(center: Vector3, offsets: Array, building_id: int, radius: float, gap: float,
-		half: float, buildings: Array, armies: Array, limit: int) -> Vector3:
+		half: float, buildings: Array, armies: Array, limit: int, relaxed: bool = false) -> Vector3:
 	# 先做便宜筛选（图内/地形/间距/视野），再收集威胁评分最低的若干候选，
 	# 最后只对这几个候选做昂贵的体积相交校验。扫描 60 个点也只需 3~5 次
 	# _can_place_ai_building，避免把单帧耗时拉高。
@@ -4044,7 +4069,10 @@ func _scan_at(center: Vector3, offsets: Array, building_id: int, radius: float, 
 			if not is_instance_valid(b) or b.health <= 0:
 				continue
 			# 通行缝隙规则：实际半径 + BUILD_PASSAGE_WIDTH（墙段之间连续、墙与建筑留半宽）
-			if test.distance_to(b.global_position) < _min_build_spacing(radius, b, building_id):
+			var _need: float = _min_build_spacing(radius, b, building_id)
+			if relaxed:
+				_need *= 0.6
+			if test.distance_to(b.global_position) < _need:
 				spaced = false
 				break
 		if not spaced:
@@ -4064,7 +4092,7 @@ func _scan_at(center: Vector3, offsets: Array, building_id: int, radius: float, 
 				if test.distance_to(b.global_position) <= maxf(float(b.vision_range), 1.0):
 					in_vision = true
 					break
-		if not in_vision:
+		if not in_vision and not relaxed:
 			stat_place_fail["vision"] = int(stat_place_fail.get("vision", 0)) + 1
 			continue
 		evaluated += 1
@@ -4387,7 +4415,9 @@ func _build_scan_offsets() -> Array:
 	if not _scan_offsets_cache.is_empty():
 		return _scan_offsets_cache
 	var step: float = 2.5
-	var max_r: float = 40.0
+	# 半径 40 → 52 米：基地被民居/兵营/墙排满后，40 米内确实没有空位（实测
+	# "没有合法建造位置" 410 次），扩大搜索范围同时靠缓存控制开销。
+	var max_r: float = 52.0
 	var n: int = int(max_r / step)
 	for ix in range(-n, n + 1):
 		for iz in range(-n, n + 1):
@@ -4537,6 +4567,8 @@ var allocate_timers = 0
 # 同一轮农民分配里，资源点威胁只与资源点/敌人有关，与具体农民无关；
 # 之前每个农民都会对每个资源点做一次 get_nearby_enemies，后期是 O(农民×资源)。
 var _worker_threat_cache: Dictionary = {}
+var _gather_occupancy: Dictionary = {}
+var _gather_occupancy_t: float = -1.0
 
 func allocate_workers():
 	if _worker_director != null:
@@ -4827,7 +4859,28 @@ func clear_invalid_targets():
 const WORKER_THREAT_RADIUS: float = 12.0
 const WORKER_THREAT_MAX_PENALTY: float = 2.5
 
+func _refresh_gather_occupancy() -> void:
+	if battle == null:
+		return
+	var now: float = float(battle.game_time)
+	if _gather_occupancy_t >= 0.0 and now - _gather_occupancy_t < 1.0:
+		return
+	_gather_occupancy.clear()
+	_gather_occupancy_t = now
+	for e in battle.entities.get_children():
+		if not (e is Army) or e.health <= 0 or int(e.entity_id) != 10:
+			continue
+		if not entity_belongs_to_me(e):
+			continue
+		var tgt = e.current_target
+		if tgt == null or not is_instance_valid(tgt) or not (tgt is WorldResource):
+			tgt = e.get("last_resource_target")
+		if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
+			var rid: int = tgt.get_instance_id()
+			_gather_occupancy[rid] = int(_gather_occupancy.get(rid, 0)) + 1
+
 func find_best_resource_for_worker(worker: Army, priority_score: Dictionary) -> WorldResource:
+	_refresh_gather_occupancy()
 	var best = null; var best_score: float = -INF
 	for entity in battle.entities.get_children():
 		if entity is WorldResource and entity.health > 0:
@@ -4840,8 +4893,18 @@ func find_best_resource_for_worker(worker: Army, priority_score: Dictionary) -> 
 			if battle.has_method("is_resource_gather_blacklisted") \
 					and battle.is_resource_gather_blacklisted(entity, worker.team):
 				continue
+			# 目标资源在河对岸/孤岛上时农民走不到，最后会站在岸边“有任务但不动”。
+			# 陆路不可达的资源直接不参与普通农民选点。
+			if _water_crossing != null and int(worker.entity_id) != 14 \
+					and not _water_crossing.is_land_reachable(entity.global_position):
+				continue
 			if type in priority_score:
 				var score = priority_score[type] - worker.global_position.distance_to(entity.global_position) * 0.03
+				var occ: int = int(_gather_occupancy.get(entity.get_instance_id(), 0))
+				# 同一个矿点被太多农民争抢时会挤在边缘互相挡路，表现为“有任务但站着不动”。
+				if occ >= 3:
+					continue
+				score -= float(occ) * 1.2
 				var threat_penalty: float = float(_worker_threat_cache.get(entity, -1.0))
 				if threat_penalty < 0.0:
 					threat_penalty = 0.0
