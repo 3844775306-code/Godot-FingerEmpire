@@ -262,9 +262,17 @@ func _peer_row(ai) -> Dictionary:
 		"reb_count": 0, "reb_moved": 0, "qg": 0, "qwo": 0, "qs": 0, "qf": 0,
 		"cg": 0, "cwo": 0, "cs": 0, "cf": 0,
 		"econ_overflow": 0, "econ_tension": 0.0, "econ_conv": 0.0, "econ_gather": 0.0,
+		"econ_army_conv": 0.0, "econ_civil_conv": 0.0,
 		"oil": 0, "boats": 0, "fail_counts": "",
-		"first_infantry": -1.0, "castle3": -1.0, "first_siege": -1.0, "first_oil": -1.0}
+		"first_infantry": -1.0, "castle3": -1.0, "first_siege": -1.0, "first_oil": -1.0,
+		"army20": -1.0, "army40": -1.0, "army60": -1.0, "comp": ""}
 	row["land"] = int(ai.count_land_army()) if ai.has_method("count_land_army") else -1
+	var comp_parts: Array = []
+	for cuid in [11, 12, 15, 16, 17, 18, 35, 36, 37, 38, 39, 40, 58, 59, 13, 33]:
+		var cn: int = int(ai.count_unit(cuid))
+		if cn > 0:
+			comp_parts.append("%d:%d" % [cuid, cn])
+	row["comp"] = ",".join(comp_parts)
 	row["field"] = int(ai.count_field_military(key)) if ai.has_method("count_field_military") else -1
 	row["workers"] = -1
 	row["queued_workers"] = -1
@@ -297,6 +305,8 @@ func _peer_row(ai) -> Dictionary:
 		row["econ_tension"] = float(em.get("tension_rate", 0.0))
 		row["econ_conv"] = float(em.get("conversion_rate", 0.0))
 		row["econ_gather"] = float(em.get("gather_rate", 0.0))
+		row["econ_army_conv"] = float(em.get("army_conversion_rate", 0.0))
+		row["econ_civil_conv"] = float(em.get("civil_conversion_rate", 0.0))
 		var fparts: Array = []
 		var fc: Dictionary = em.get("failure_counts", {})
 		for fk in fc.keys():
@@ -307,6 +317,9 @@ func _peer_row(ai) -> Dictionary:
 		row["castle3"] = float(kpi.get("castle3", -1.0))
 		row["first_siege"] = float(kpi.get("first_siege", -1.0))
 		row["first_oil"] = float(kpi.get("first_oil", -1.0))
+		row["army20"] = float(kpi.get("army20", -1.0))
+		row["army40"] = float(kpi.get("army40", -1.0))
+		row["army60"] = float(kpi.get("army60", -1.0))
 	if _battle != null and _battle.get("entities") != null:
 		for e in _battle.entities.get_children():
 			if not (e is Army) or e.health <= 0 or int(e.entity_id) != 10:
@@ -405,7 +418,7 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 		f.close()
 	var p: FileAccess = FileAccess.open(peers_path, FileAccess.WRITE)
 	if p != null:
-		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,oil,boats,fail_counts,first_infantry,castle3,first_siege,first_oil")
+		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,econ_army_conv,econ_civil_conv,oil,boats,fail_counts,first_infantry,castle3,first_siege,first_oil,army20,army40,army60,comp")
 		for r in rows:
 			for pr in r["peers"]:
 				var vals: Array = [
@@ -422,7 +435,7 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 					int(pr["role_gather"]), int(pr["role_builder"]), int(pr["role_hunt"]),
 					int(pr["role_hauler"]), int(pr["reb_count"]), int(pr["reb_moved"]),
 					int(pr["qg"]), int(pr["qwo"]), int(pr["qs"]), int(pr["qf"]),
-					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]), int(pr["econ_overflow"]), "%.3f" % float(pr["econ_tension"]), "%.3f" % float(pr["econ_conv"]), "%.3f" % float(pr["econ_gather"]), int(pr["oil"]), int(pr["boats"]), String(pr["fail_counts"]), "%.1f" % float(pr["first_infantry"]), "%.1f" % float(pr["castle3"]), "%.1f" % float(pr["first_siege"]), "%.1f" % float(pr["first_oil"]),
+					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]), int(pr["econ_overflow"]), "%.3f" % float(pr["econ_tension"]), "%.3f" % float(pr["econ_conv"]), "%.3f" % float(pr["econ_gather"]), "%.3f" % float(pr["econ_army_conv"]), "%.3f" % float(pr["econ_civil_conv"]), int(pr["oil"]), int(pr["boats"]), String(pr["fail_counts"]), "%.1f" % float(pr["first_infantry"]), "%.1f" % float(pr["castle3"]), "%.1f" % float(pr["first_siege"]), "%.1f" % float(pr["first_oil"]), "%.1f" % float(pr["army20"]), "%.1f" % float(pr["army40"]), "%.1f" % float(pr["army60"]), String(pr["comp"]),
 				]
 				var parts := PackedStringArray()
 				for v in vals:
@@ -482,6 +495,8 @@ func _write_summary() -> void:
 	}
 	f.store_string(JSON.stringify(data, "  "))
 	f.close()
+
+
 
 
 

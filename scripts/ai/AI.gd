@@ -139,6 +139,14 @@ var _kpi_infantry_done: bool = false
 var _kpi_castle3_done: bool = false
 var _kpi_siege_done: bool = false
 var _kpi_oil_done: bool = false
+var _kpi_army20_t: float = -1.0
+var _kpi_army40_t: float = -1.0
+var _kpi_army60_t: float = -1.0
+var _kpi_army20_done: bool = false
+var _kpi_army40_done: bool = false
+var _kpi_army60_done: bool = false
+var _econ_metric_military_spent_start: float = 0.0
+var _econ_metric_military_spent: float = 0.0
 var _territory_timer: float = 120.0
 var _hunt_target = null
 var _hunt_target_id: int = -1
@@ -1389,6 +1397,9 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	AITraceScript.result(_trace_seq, _trace_ok, _last_produce_reject if not _trace_ok else "", {"unit": unit_id})
 	if _trace_ok:
 		var cfg := EntityDatabase.get_config(unit_id)
+		if _is_land_combat_unit(unit_id):
+			for ck in cfg.get("cost", {}):
+				_econ_metric_military_spent += float(cfg["cost"][ck])
 		_log_ai_command("生产", String(cfg.get("name", unit_id)), "produce:%d" % unit_id)
 	else:
 		var cfg2 := EntityDatabase.get_config(unit_id)
@@ -2518,6 +2529,17 @@ func _update_kpi_timings() -> void:
 		if castle != null and int(castle.upgrade_level) >= 3:
 			_kpi_castle3_t = gt
 			_kpi_castle3_done = true
+	if not (_kpi_army20_done and _kpi_army40_done and _kpi_army60_done):
+		var army: int = count_land_army()
+		if not _kpi_army20_done and army >= 20:
+			_kpi_army20_t = gt
+			_kpi_army20_done = true
+		if not _kpi_army40_done and army >= 40:
+			_kpi_army40_t = gt
+			_kpi_army40_done = true
+		if not _kpi_army60_done and army >= 60:
+			_kpi_army60_t = gt
+			_kpi_army60_done = true
 	if _kpi_infantry_done and _kpi_siege_done:
 		return
 	for e in battle.entities.get_children():
@@ -2548,6 +2570,7 @@ func _update_economy_metrics(delta: float) -> void:
 		_econ_metric_active_sec = 0.0
 		_econ_metric_tension_sec = 0.0
 		_econ_metric_spent_start = float(totals.get("spent", 0.0))
+		_econ_metric_military_spent_start = _econ_metric_military_spent
 		_econ_metric_gathered_start = float(totals.get("gathered", 0.0))
 		_econ_metric_overflow_start = int(battle.get_resource_overflow_for(my_peer_id, my_team)) \
 				if battle.has_method("get_resource_overflow_for") else 0
@@ -2579,6 +2602,8 @@ func _update_economy_metrics(delta: float) -> void:
 	var overflow_now: int = int(battle.get_resource_overflow_for(my_peer_id, my_team)) \
 			if battle.has_method("get_resource_overflow_for") else 0
 	var active: float = maxf(_econ_metric_active_sec, 0.001)
+	var military_spent: float = maxf(0.0, _econ_metric_military_spent - _econ_metric_military_spent_start)
+	var total_spent: float = spent_now - _econ_metric_spent_start
 	_econ_metric_cache = {
 		"workers": count_unit(10),
 		"active_sec": _econ_metric_active_sec,
@@ -2587,6 +2612,8 @@ func _update_economy_metrics(delta: float) -> void:
 		"overflow": overflow_now - _econ_metric_overflow_start,
 		"spent": spent_now - _econ_metric_spent_start,
 		"conversion_rate": (spent_now - _econ_metric_spent_start) / active,
+		"army_conversion_rate": military_spent / active,
+		"civil_conversion_rate": maxf(0.0, total_spent - military_spent) / active,
 		"gathered": gathered_now - _econ_metric_gathered_start,
 		# 实时采集速度：最近 10 秒平均每秒采集量。
 		"gather_rate": live_gather,
@@ -2597,6 +2624,9 @@ func _update_economy_metrics(delta: float) -> void:
 			"castle3": _kpi_castle3_t,
 			"first_siege": _kpi_first_siege_t,
 			"first_oil": _kpi_first_oil_t,
+			"army20": _kpi_army20_t,
+			"army40": _kpi_army40_t,
+			"army60": _kpi_army60_t,
 		},
 	}
 
@@ -6612,9 +6642,11 @@ func update_debug_label():
 		var fail_total: int = 0
 		for _fk in (em.get("failure_counts", {}) as Dictionary).values():
 			fail_total += int(_fk)
-		_eco_rtl.text += "\n[color=#8fc4e8]📊 溢出%d ｜ 紧张%.0f%% ｜ 转化%.2f/s ｜ 采集%.2f/s ｜ 失败%d[/color]" % [
+		_eco_rtl.text += "\n[color=#8fc4e8]📊 溢出%d ｜ 紧张%.0f%% ｜ 转化%.2f/s(军%.2f/民%.2f) ｜ 采集%.2f/s ｜ 失败%d[/color]" % [
 			int(em.get("overflow", 0)), float(em.get("tension_rate", 0.0)) * 100.0,
-			float(em.get("conversion_rate", 0.0)), float(em.get("gather_rate", 0.0)), fail_total]
+			float(em.get("conversion_rate", 0.0)), float(em.get("army_conversion_rate", 0.0)),
+			float(em.get("civil_conversion_rate", 0.0)),
+			float(em.get("gather_rate", 0.0)), fail_total]
 	if _eco_title: _eco_title.text = "[color=#7cc4ff]▸ 💰 经济 %d[/color]" % eco_total
 
 	var mil_units = [[11,"步"],[12,"弓"],[13,"战船"],[15,"骑"],[16,"炮"],[17,"投石"],[18,"攻城"],[19,"侦察"],
@@ -7197,6 +7229,3 @@ func get_situation_summary() -> Dictionary:
 	d["pipeline"] = _pipeline.debug_snapshot()
 	d["shore"] = {"blocked_moves": _land_blocked_moves, "unstick": _shore_stuck_fixes}
 	return d
-
-
-
