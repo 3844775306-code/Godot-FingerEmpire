@@ -4903,11 +4903,13 @@ func find_best_resource_for_worker(worker: Army, priority_score: Dictionary) -> 
 			if battle.has_method("is_resource_gather_blacklisted") \
 					and battle.is_resource_gather_blacklisted(entity, worker.team):
 				continue
-			# 目标资源在河对岸/孤岛上时农民走不到，最后会站在岸边“有任务但不动”。
-			# 陆路不可达的资源直接不参与普通农民选点。
-			if _water_crossing != null and int(worker.entity_id) != 14 \
-					and not _water_crossing.is_land_reachable(entity.global_position):
-				continue
+			# 旧过滤用城堡缓存连通集判断，桥建好后缓存不失效，会把玩家眼前
+			# 明明可达的石矿误判为不可达，导致石矿配额有、实际没人采。
+			# 这里只排除水面资源；陆路是否可达交给 A* 与卡住重派处理。
+			if int(worker.entity_id) != 14 and battle != null:
+				var tg: Vector2i = battle.world_to_grid(entity.global_position)
+				if battle.get_terrain_at_grid(tg.x, tg.y) == 2:
+					continue
 			if type in priority_score:
 				var score = priority_score[type] - worker.global_position.distance_to(entity.global_position) * 0.03
 				# 取消矿点人数限制：允许更多农民集中采矿，优先减少长途赶路。
