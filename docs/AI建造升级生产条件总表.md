@@ -14,11 +14,11 @@
         ┌─────────────┼──────────────────────────────┐
         ▼             ▼                              ▼
   build_building   upgrade_building             produce_unit
-   (AI.gd:1709)      (AI.gd:1892)                 (AI.gd:1387)
+   (AI.gd:1752)      (AI.gd:2034)                 (AI.gd:1387)
         │             │                              │
         ▼             ▼                              ▼
   _build_building_impl  entity.perform_upgrade   _produce_unit_impl
-   (AI.gd:1744)          (Building.gd:1150)       (AI.gd:1442)
+   (AI.gd:1790)          (Building.gd:1150)       (AI.gd:1442)
         │                                            │
         ▼                                            ▼
   battle.spawn_entity                       Building.try_produce
@@ -90,7 +90,7 @@
 
 ## 2. 建造
 
-### 2.1 唯一漏斗 `_build_building_impl` 的门槛顺序（AI.gd:1744，已核实）
+### 2.1 唯一漏斗 `_build_building_impl` 的门槛顺序（AI.gd:1790，已核实）
 
 | # | 检查 | 位置 | 失败结果 |
 |---|---|---|---|
@@ -471,3 +471,78 @@
 | 谁下的令 | `battle.log_ai_command` / `AITrace` 的 `rule` 字段 |
 | 决策哪段慢 | `AITickPipeline.format_stages()` / `slowest()` |
 | 防御为什么不建 | `_defense_queue`（tries）、`_defense_retry_at`、`_can_spend_building`、`has_available_builder` |
+
+---
+
+## 11. 代码结构：三块逻辑已改为「门槛链」（v4.3.0）
+
+原来的漏斗是一个几百行的函数，所有判断按 `if` 顺序堆在函数体里；现在拆成**一张有序门槛表 + 每道门一个函数**，改顺序只改数组，报错原因就是函数返回值。
+
+### 11.1 建造：`_build_building_impl`（AI.gd:1790）
+
+```gdscript
+func _build_building_impl(building_id, pos, facing) -> bool:
+	if building_id == 8: return build_ladder(pos)          # 梯子独立流程
+	var cfg = EntityDatabase.get_config(building_id)
+	if not cfg: return false
+	var c = {"id", "pos", "facing", "cfg", "cost", "builder"}
+	var reason: String = _run_build_gates(c)               # ← 顺序由 BUILD_GATE_ORDER 决定
+	if reason != "":
+		if reason != GATE_SILENT: _last_build_reject = reason
+		return false
+	return _commit_build(c)                                 # 扣费 + spawn + 绑定农民
+```
+
+`BUILD_GATE_ORDER`（AI.gd:1817 一带）：
+
+| 序 | 门槛名 | 函数 | 失败原因 |
+|---|---|---|---|
+| 1 | `parallel` | `_build_gate_parallel` | 在建建筑已达上限，先完成现有 |
+| 2 | `unlock` | `_build_gate_unlock` | 建筑未解锁 |
+| 3 | `campaign_cap` | `_build_gate_campaign_cap` | 战役建筑数量已达上限 |
+| 4 | `bridge_wood` | `_build_gate_bridge_wood` | 木材被桥预留 |
+| 5 | `count_cap` | `_build_gate_count_cap` | 建筑数量已达上限 |
+| 6 | `enemy_near` | `_build_gate_enemy_near` | 建造点附近有敌军 |
+| 7 | `vision` | `_build_gate_vision` / `_build_gate_bridge_vision` | 建造点不在视野内 / 桥建造点不在视野·规划内 |
+| 8 | `placement` | `_build_gate_placement` | 没有合法建造位置 |
+| 9 | `builder` | `_build_gate_builder` | 已排队等待建筑农民 / 没有可用建造农民 |
+| 10 | `path` | `_build_gate_path` | 静默失败（已规划桥） |
+| 11 | `cost` | `_build_gate_cost` | 资源不足：<缺项> |
+| 12 | `reserve` | `_build_gate_reserve` | 资源被升级/科技预留 |
+| 13 | `deduct` | `_build_gate_deduct` | 资源不足 |
+
+约定：
+- 门槛函数只做判断与必要的副作用（占用/释放农民），返回**失败原因字符串**，空串表示通过；
+- 失败路径统一走 `_release_build_builder(c, why)` 归还农民，不再各处手写 `release_builder`；
+- 真正落地集中在 `_commit_build`，只有走到这里才会 `_deduct_resources` + `spawn_entity`；
+- `GATE_SILENT` 用于"故意静默失败"（例如没有陆路已改规划桥），外层不覆盖具体原因。
+
+### 11.2 生产：`_produce_unit_impl`（AI.gd:1442）
+
+```gdscript
+var reason: String = _run_produce_gates(unit_id, cfg)   # PRODUCE_GATE_ORDER
+if reason != "": _last_produce_reject = reason; return false
+return _enqueue_production(unit_id)                      # 只排 1 个，失败才 no_queue
+```
+
+| 序 | 门槛名 | 拒绝码 |
+|---|---|---|
+| 1 | `unlock` | `locked` |
+| 2 | `cost` | `no_cost` / `reserved` |
+| 3 | `cart_cap` | `cap` |
+| 4 | `merchant` | `no_merchant` |
+
+`type_cap`（单兵种上限 10）保留在 `produce_unit` 外层，因为它要在追踪 `AITrace.command` 之前就拦掉，避免刷无效追踪。
+
+### 11.3 升级：`upgrade_building`（AI.gd:2034）
+
+拆成「选目标 → 落地」两步：
+- `_find_upgrade_target(building_id)`：遍历己方同类建筑，跳过满级、跳过被升时代预留挡住的，返回第一座可升级的；
+- `_commit_upgrade(entity, building_id)`：`perform_upgrade` 成功后记指令日志；
+- 找不到目标才记失败"资源不足或已满级"。
+
+### 11.4 这次改动的验证
+
+- Godot 头无脚本错误：4 分钟 3v3 NORMAL fast（seed 777，time-scale 16）→ `front 82.6% / idle 5.4% / engage 44.6%`，`SCRIPT ERROR = 0`；
+- 改动前同配置基线：`front 84.9% / idle 5.7% / engage 40.6%`（差异在单局噪声范围内）；
+- 架构门禁 `tools/ai_check_gate.ps1`：R1=R2=R3=R4=0 通过。

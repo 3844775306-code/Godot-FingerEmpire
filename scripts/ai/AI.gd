@@ -1440,32 +1440,75 @@ func _can_afford_any(unit_id: int) -> bool:
 
 # produce_unit 的实际实现（A0 起由带追踪的外层包住，所有生产入口仍然只走这一个漏斗）。
 func _produce_unit_impl(unit_id: int) -> bool:
-	if battle != null and battle.has_method("is_research_mode") and battle.is_research_mode():
-		if battle.has_method("is_unit_unlocked") and not battle.is_unit_unlocked(unit_id, my_peer_id, my_team):
-			_last_produce_reject = "locked"
-			return false
-	# 所有生产入口都统一走 can_afford，确保升时代攒预算不会被某个直接调用绕过。
-	if not can_afford(unit_id):
-		_last_produce_reject = "no_cost" if not _can_afford_any(unit_id) else "reserved"
+	# 生产门槛链：每道门只返回拒绝码（空串=通过），顺序即 PRODUCE_GATE_ORDER。
+	# 与 docs/AI建造升级生产条件总表.md §4.1 对应；type_cap（单兵种上限）在 produce_unit 外层先拦。
+	var cfg: Dictionary = EntityDatabase.get_config(unit_id)
+	var reason: String = _run_produce_gates(unit_id, cfg)
+	if reason != "":
+		_last_produce_reject = reason
 		return false
-	# 贸易车没有商人可跟就是废单位；生产时严格保证“车 < 商人”
-	if unit_id == 33 and count_unit(33) >= 2:
-		_last_produce_reject = "cap"
-		return false
-	if unit_id == TRADE_CART_ID and count_unit(TRADE_CART_ID) >= _count_merchants():
-		_last_produce_reject = "no_merchant"
-		return false
+	return _enqueue_production(unit_id)
 
-	var produced = 0
+
+# 生产门槛顺序（唯一事实来源）：新增一道门只需写 _produce_gate_<name> 并插进数组。
+const PRODUCE_GATE_ORDER: Array = [
+	"unlock",      # 科研模式兵种解锁
+	"cost",        # 资源是否足够（含升时代/投石机/科技预留）
+	"cart_cap",    # 贸易车最多 2 台
+	"merchant",    # 贸易车数量不得超过商人
+]
+
+func _run_produce_gates(unit_id: int, cfg: Dictionary) -> String:
+	for gate in PRODUCE_GATE_ORDER:
+		var reason: String = call("_produce_gate_" + String(gate), unit_id, cfg)
+		if reason != "":
+			return reason
+	return ""
+
+
+func _produce_gate_unlock(unit_id: int, _cfg: Dictionary) -> String:
+	if battle == null or not battle.has_method("is_research_mode") or not battle.is_research_mode():
+		return ""
+	if not battle.has_method("is_unit_unlocked"):
+		return ""
+	if not battle.is_unit_unlocked(unit_id, my_peer_id, my_team):
+		return "locked"
+	return ""
+
+
+func _produce_gate_cost(unit_id: int, _cfg: Dictionary) -> String:
+	# 所有生产入口统一走 can_afford，确保升时代/科技攒的预算不会被某个直接调用绕过。
+	if can_afford(unit_id):
+		return ""
+	# 区分"资源不够"与"资源够但被升级预算预留"，面板上要能看出差别。
+	return "no_cost" if not _can_afford_any(unit_id) else "reserved"
+
+
+func _produce_gate_cart_cap(unit_id: int, _cfg: Dictionary) -> String:
+	if unit_id == 33 and count_unit(33) >= 2:
+		return "cap"
+	return ""
+
+
+func _produce_gate_merchant(unit_id: int, _cfg: Dictionary) -> String:
+	# 贸易车没有商人可跟就是废单位：生产时严格保证"车 < 商人"。
+	if unit_id == TRADE_CART_ID and count_unit(TRADE_CART_ID) >= _count_merchants():
+		return "no_merchant"
+	return ""
+
+
+# 找一座己方已完工建筑排队生产，只排 1 个；全部排队失败才算 no_queue。
+func _enqueue_production(unit_id: int) -> bool:
 	for entity in battle.entities.get_children():
-		if produced >= 1: break
-		if entity is Building and entity.health > 0 and entity.build_timer <= 0:
-			if not entity_belongs_to_me(entity): continue
-			if entity.try_produce(unit_id):
-				produced += 1
-	if produced == 0:
-		_last_produce_reject = "no_queue"
-	return produced > 0
+		if not (entity is Building) or entity.health <= 0 or entity.build_timer > 0:
+			continue
+		if not entity_belongs_to_me(entity):
+			continue
+		if entity.try_produce(unit_id):
+			return true
+	_last_produce_reject = "no_queue"
+	return false
+
 
 # 建造前安全检查：10 单位内存在敌方作战军队时不允许落建筑，
 # 避免 AI 当着敌军的面拍塔/拍民居，刚建好就被拆。
@@ -1741,176 +1784,286 @@ func _build_parallel_limit() -> int:
 		return 3
 	return 4
 
+# 静默失败：外层只记通用原因（"资源不足/没有合法位置/没有建造者"），不覆盖具体原因。
+const GATE_SILENT: String = "<silent>"
+
 func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
 	# 梯子有独立的贴墙校验与掩护规则，不能套普通建筑流程。
 	if building_id == 8:
 		return build_ladder(pos)
-	if _own_under_construction_count() >= _build_parallel_limit():
-		_last_build_reject = "在建建筑已达上限，先完成现有"
-		return false
 	var cfg = EntityDatabase.get_config(building_id)
-	if not cfg: return false
-	# Check castle level requirement (matches RTSBattleManager.is_building_unlocked)
-	if not _ai_can_build(building_id):
-		_last_build_reject = "建筑未解锁"
+	if not cfg:
 		return false
-	# 战役敌方 AI 的总建筑软上限，避免铺满地图后堵住寻路。
+	# 建造门槛链：顺序即 BUILD_GATE_ORDER，每道门只负责一件事，返回失败原因（空串=通过）。
+	# 与 docs/AI建造升级生产条件总表.md §2.1 的表逐条对应，改顺序只改数组。
+	var c: Dictionary = {
+		"id": building_id,
+		"pos": pos,
+		"facing": facing,
+		"cfg": cfg,
+		"cost": cfg.get("cost", {}),
+		"builder": null,
+	}
+	var reason: String = _run_build_gates(c)
+	if reason != "":
+		if reason != GATE_SILENT:
+			_last_build_reject = reason
+		return false
+	return _commit_build(c)
+
+
+# 建造门槛顺序（唯一事实来源）：新增一道门只需写 _build_gate_<name>(c) 并把名字插进数组。
+const BUILD_GATE_ORDER: Array = [
+	"parallel",       # 在建建筑数不超过并行上限
+	"unlock",         # 城堡等级 / 科研解锁
+	"campaign_cap",   # 战役 AI 建筑总量软上限
+	"bridge_wood",    # 给桥预留木材
+	"count_cap",      # 同类建筑数量上限
+	"enemy_near",     # 建造点 10 米内不得有敌方作战部队
+	"vision",         # 建造点必须在己方视野内（桥/船坞特判）
+	"placement",      # 落位合法性（地形/水面/重叠/依附城墙）
+	"builder",        # 找到能到场的建造农民（会占用/排队）
+	"path",           # 农民到建造点有陆路，否则先规划桥
+	"cost",           # 资源是否足够
+	"reserve",        # 不得打穿升时代预算
+	"deduct",         # 实扣资源
+]
+
+func _run_build_gates(c: Dictionary) -> String:
+	for gate in BUILD_GATE_ORDER:
+		var reason: String = call("_build_gate_" + String(gate), c)
+		if reason != "":
+			return reason
+	return ""
+
+
+func _build_gate_parallel(_c: Dictionary) -> String:
+	if _own_under_construction_count() >= _build_parallel_limit():
+		return "在建建筑已达上限，先完成现有"
+	return ""
+
+
+func _build_gate_unlock(c: Dictionary) -> String:
+	if not _ai_can_build(int(c["id"])):
+		return "建筑未解锁"
+	return ""
+
+
+func _build_gate_campaign_cap(c: Dictionary) -> String:
+	var id: int = int(c["id"])
 	if GameSettings.campaign_mode and my_peer_id == -1 \
-			and building_id != 8 and building_id != 27 and building_id != WALL_CANNON_ID \
+			and id != 8 and id != 27 and id != WALL_CANNON_ID \
 			and _campaign_ai_building_count() >= CAMPAIGN_AI_BUILDING_CAP:
-		_last_build_reject = "战役建筑数量已达上限"
-		return false
-	# 已经规划好一座桥时，先给桥留住木材：农民修桥需要 50 木，
-	# 如果 AI 同时把木材花在仓库/民房上，桥会永远差最后几块木头。
-	if building_id != 7:
-		var bridge_wood: int = _bridge_wood_reserve()
-		if bridge_wood > 0:
-			var own_wood: int = int(_get_resources().get("wood", 0))
-			var want_wood: int = int(cfg.get("cost", {}).get("wood", 0))
-			if own_wood - want_wood < bridge_wood:
-				_last_build_reject = "木材被桥预留"
-				return false
-	# 城墙允许建三层圈（WALL_BUILD_CAP_AI 面），民居最多 HOUSE_TARGET_MAX 座，
-	# 墙顶炮台最多 WALL_COUNT_MAX 座；其余建筑上限 10
-	var _cap = WALL_BUILD_CAP_AI if building_id == 27 else (_effective_house_target() if building_id == 28 else 10)
-	if building_id == WALL_CANNON_ID:
-		_cap = WALL_COUNT_MAX
-	if count_building(building_id) >= _cap:
-		_last_build_reject = "建筑数量已达上限"
-		return false
-	# 周围 10 单位内不能有敌方作战军队；否则直接放弃本次建造，不扣资源。
-	# 但民居/兵营被拆且基地正在挨打时，必须允许在城堡背侧紧急重建，
-	# 否则会出现“被打→建筑没了→永远不敢造→人口/产能彻底停摆”的死循环。
-	if _enemy_army_within(pos):
-		if building_id not in [21, 28] or not _base_under_attack():
-			_last_build_reject = "建造点附近有敌军"
-			return false
-	# Non-shipyard buildings: must be within AI vision range
-	if building_id == 7:
-		# 桥从己方岸边向对岸延伸：第一段允许在 20 距离内建造，
-		# 后续桥段允许紧邻已有桥继续往前修，否则远端会因视野不足中断
-		var bridge_world_pos = Vector3(pos.x, 0, pos.z)
-		var bridge_visible = false
-		for e in battle.entities.get_children():
-			if e is GameEntity and e.health > 0 and entity_belongs_to_me(e):
-				if e is Building and e.entity_id == 7:
-					if e.global_position.distance_to(bridge_world_pos) <= 3.0:
-						bridge_visible = true
-						break
-				if e.global_position.distance_to(bridge_world_pos) <= maxf(float(e.vision_range), 20.0):
-					bridge_visible = true
-					break
-		if not bridge_visible:
-			# AI 已经规划好的经济桥：允许直接开工第一段，
-			# 后续桥段仍靠“紧邻已有桥”规则延伸。
-			if _water_crossing == null or not _water_crossing.is_planned_bridge_position(bridge_world_pos):
-				_last_build_reject = "桥建造点不在视野/规划内"
-				return false
-	elif building_id != 23:
-		var world_pos = Vector3(pos.x, 0, pos.z)
-		var visible = false
-		for e in battle.entities.get_children():
-			if e is GameEntity and e.health > 0 and entity_belongs_to_me(e):
-				if e.global_position.distance_to(world_pos) <= e.vision_range:
-					visible = true
-					break
-		if not visible:
-			_last_build_reject = "建造点不在视野内"
-			return false  # cannot build outside vision
-	if not _can_place_ai_building(building_id, pos):
-		_last_build_reject = "没有合法建造位置"
-		return false
-	# 建造必须有农民到场：先找一个能派过去的农民，找不到就不扣资源、不拍地基
+		return "战役建筑数量已达上限"
+	return ""
+
+
+func _build_gate_bridge_wood(c: Dictionary) -> String:
+	var id: int = int(c["id"])
+	if id == 7:
+		return ""
+	var bridge_wood: int = _bridge_wood_reserve()
+	if bridge_wood <= 0:
+		return ""
+	var own_wood: int = int(_get_resources().get("wood", 0))
+	var want_wood: int = int(c["cost"].get("wood", 0))
+	if own_wood - want_wood < bridge_wood:
+		return "木材被桥预留"
+	return ""
+
+
+func _build_gate_count_cap(c: Dictionary) -> String:
+	var id: int = int(c["id"])
+	var cap: int = WALL_BUILD_CAP_AI if id == 27 else (_effective_house_target() if id == 28 else 10)
+	if id == WALL_CANNON_ID:
+		cap = WALL_COUNT_MAX
+	if count_building(id) >= cap:
+		return "建筑数量已达上限"
+	return ""
+
+
+func _build_gate_enemy_near(c: Dictionary) -> String:
+	var id: int = int(c["id"])
+	if not _enemy_army_within(c["pos"]):
+		return ""
+	# 民居/兵营被拆且基地正在挨打时，必须允许在城堡背侧紧急重建，
+	# 否则会陷入"被打→建筑没了→永远不敢造→人口/产能停摆"的死循环。
+	if id in [21, 28] and _base_under_attack():
+		return ""
+	return "建造点附近有敌军"
+
+
+func _build_gate_vision(c: Dictionary) -> String:
+	var id: int = int(c["id"])
+	if id == 7:
+		return _build_gate_bridge_vision(c["pos"])
+	# 船坞(23) 允许建在任意己方岸线，不受视野限制（沿用旧行为）。
+	if id == 23:
+		return ""
+	var world_pos = Vector3(c["pos"].x, 0, c["pos"].z)
+	for e in battle.entities.get_children():
+		if e is GameEntity and e.health > 0 and entity_belongs_to_me(e):
+			if e.global_position.distance_to(world_pos) <= e.vision_range:
+				return ""
+	return "建造点不在视野内"
+
+
+func _build_gate_bridge_vision(pos: Vector3) -> String:
+	# 桥从己方岸边向对岸延伸：第一段允许 20 米内开工，后续桥段紧邻已建成的桥即可。
+	var bridge_world_pos = Vector3(pos.x, 0, pos.z)
+	for e in battle.entities.get_children():
+		if not (e is GameEntity) or e.health <= 0 or not entity_belongs_to_me(e):
+			continue
+		if e is Building and e.entity_id == 7 \
+				and e.global_position.distance_to(bridge_world_pos) <= 3.0:
+			return ""
+		if e.global_position.distance_to(bridge_world_pos) <= maxf(float(e.vision_range), 20.0):
+			return ""
+	# AI 已经规划好的经济桥：允许直接开工第一段。
+	if _water_crossing != null and _water_crossing.is_planned_bridge_position(bridge_world_pos):
+		return ""
+	return "桥建造点不在视野/规划内"
+
+
+func _build_gate_placement(c: Dictionary) -> String:
+	if not _can_place_ai_building(int(c["id"]), c["pos"]):
+		return "没有合法建造位置"
+	return ""
+
+
+func _build_gate_builder(c: Dictionary) -> String:
+	var id: int = int(c["id"])
+	var greedy: bool = id in [21, 28] or _base_under_attack()
 	var builder = null
 	if _worker_director != null:
-		builder = _worker_director.acquire_builder(
-				pos, building_id in [21, 28] or _base_under_attack(), 60.0,
-				"build_%d" % building_id)
-	else:
-		builder = battle.find_nearest_idle_builder(my_team, my_peer_id, pos, 60.0) \
-				if battle.has_method("find_nearest_idle_builder") else null
+		builder = _worker_director.acquire_builder(c["pos"], greedy, 60.0, "build_%d" % id)
+	elif battle.has_method("find_nearest_idle_builder"):
+		builder = battle.find_nearest_idle_builder(my_team, my_peer_id, c["pos"], 60.0)
 	if builder == null:
+		# 没有空农民时排队等 Director 分配，不消耗资源、不拍地基。
 		if _worker_director != null:
 			if not _worker_director.is_processing_build_request():
-				_worker_director.request_build(building_id, pos, facing,
-						building_id in [21, 28] or _base_under_attack(), "build")
-			_last_build_reject = "已排队等待建筑农民"
-		else:
-			_last_build_reject = "没有可用建造农民"
-		return false
-	# 农民脚下到建造点没有陆路（被水隔开）时，不要先拍一个永远修不完的地基：
-	# 让渡水模块从农民所在岸边规划短桥，桥修通后 AI 的下一次建造会自然成功。
-	# 桥本身（7）不适用这条规则，它本来就要建在水上。
-	if building_id != 7 and _water_crossing != null \
-			and not _water_crossing.can_builder_reach(builder.global_position, pos):
-		_water_crossing.plan_bridge_to(pos, builder.global_position)
-		if _worker_director != null:
-			_worker_director.release_builder(builder, "no_path")
-		return false
-	var cost = cfg.get("cost", {})
-	var missing: String = _missing_cost_text(cost)
-	if missing != "":
-		if _worker_director != null:
-			_worker_director.release_builder(builder, "cost")
-		_last_build_reject = "资源不足：" + missing
-		return false
-	if _research_age_reserve_active() and building_id != 28 and not (building_id == 22 and _resource_overflow()) \
-			and not _can_pay_with_reserve(cost, _research_age_reserve_cost()):
-		if _worker_director != null:
-			_worker_director.release_builder(builder, "reserve")
-		_last_build_reject = "资源被升级/科技预留"
-		return false
-	if not _deduct_resources(cost):
-		if _worker_director != null:
-			_worker_director.release_builder(builder, "cost")
-		_last_build_reject = "资源不足"
-		return false
+				_worker_director.request_build(id, c["pos"], c["facing"], greedy, "build")
+			return "已排队等待建筑农民"
+		return "没有可用建造农民"
+	c["builder"] = builder
+	return ""
+
+
+func _build_gate_path(c: Dictionary) -> String:
+	if int(c["id"]) == 7 or _water_crossing == null:
+		return ""
+	var builder = c["builder"]
+	if builder == null or not is_instance_valid(builder):
+		return GATE_SILENT
+	if _water_crossing.can_builder_reach(builder.global_position, c["pos"]):
+		return ""
+	# 农民脚下到建造点被水隔开：让渡水模块从农民所在岸边规划短桥，
+	# 桥修通后下一轮建造会自然成功，避免拍一个永远修不完的地基。
+	_water_crossing.plan_bridge_to(c["pos"], builder.global_position)
+	if _worker_director != null:
+		_worker_director.release_builder(builder, "no_path")
+	c["builder"] = null
+	return GATE_SILENT
+
+
+func _build_gate_cost(c: Dictionary) -> String:
+	var missing: String = _missing_cost_text(c["cost"])
+	if missing == "":
+		return ""
+	_release_build_builder(c, "cost")
+	return "资源不足：" + missing
+
+
+func _build_gate_reserve(c: Dictionary) -> String:
+	var id: int = int(c["id"])
+	if not _research_age_reserve_active() or id == 28:
+		return ""
+	# 仓库在资源溢出时允许直接建，反过来帮 AI 抬高存储上限。
+	if id == 22 and _resource_overflow():
+		return ""
+	if _can_pay_with_reserve(c["cost"], _research_age_reserve_cost()):
+		return ""
+	_release_build_builder(c, "reserve")
+	return "资源被升级/科技预留"
+
+
+func _build_gate_deduct(c: Dictionary) -> String:
+	if _deduct_resources(c["cost"]):
+		return ""
+	_release_build_builder(c, "cost")
+	return "资源不足"
+
+
+# 统一释放建造农民：失败路径必须归还租约，否则 WorkerDirector 会一直以为还有活在建。
+func _release_build_builder(c: Dictionary, why: String) -> void:
+	var builder = c.get("builder")
+	c["builder"] = null
+	if _worker_director != null and builder != null and is_instance_valid(builder):
+		_worker_director.release_builder(builder, why)
+
+
+func _commit_build(c: Dictionary) -> bool:
+	var id: int = int(c["id"])
+	var cfg: Dictionary = c["cfg"]
+	var builder = c["builder"]
+	var pos: Vector3 = c["pos"]
+	var facing: Vector3 = c["facing"]
 	cfg["owner_peer_id"] = my_peer_id
 	# 队伍判定：在线走 player_info；本地乱斗/多人各 AI 有唯一 team(my_team)，
 	# 若始终用 RED 会让 AI 建筑建错阵营，被自己和盟友攻击。
-	var team = my_team
-	if my_peer_id != -1:
-		if battle is OnlineBattleManager:
-			team = battle.player_info[my_peer_id].team
-		else:
-			team = my_team
+	var team: int = my_team
+	if my_peer_id != -1 and battle is OnlineBattleManager:
+		team = battle.player_info[my_peer_id].team
 	var b = battle.spawn_entity(cfg, team, pos)
-	if b:
-		# 防御塔朝向敌方/防线正面；城墙是方形墙体，不需要额外朝向
-		if facing.length_squared() > 0.01 and building_id in [25, 26]:
-			var face_target: Vector3 = b.global_position + Vector3(facing.x, 0.0, facing.z).normalized()
-			b.look_at(face_target, Vector3.UP)
-		b.start_construction(5.0, cfg)
-		if builder != null and is_instance_valid(builder):
-			battle.assign_builders(b, [builder.get_instance_id()])
-			if _worker_director != null:
-				_worker_director.on_builder_assigned(builder, b, "build")
-	elif _worker_director != null:
-		_worker_director.release_builder(builder, "spawn_failed")
-	return b != null
+	if b == null:
+		_release_build_builder(c, "spawn_failed")
+		return false
+	# 防御塔朝向敌方/防线正面；城墙是方形墙体，不需要额外朝向。
+	if facing.length_squared() > 0.01 and id in [25, 26]:
+		var face_target: Vector3 = b.global_position + Vector3(facing.x, 0.0, facing.z).normalized()
+		b.look_at(face_target, Vector3.UP)
+	b.start_construction(5.0, cfg)
+	if builder != null and is_instance_valid(builder):
+		battle.assign_builders(b, [builder.get_instance_id()])
+		if _worker_director != null:
+			_worker_director.on_builder_assigned(builder, b, "build")
+	return true
+
 
 func upgrade_building(building_id: int):
-	for entity in battle.entities.get_children():
-		if entity is Building and entity.health > 0 and entity.entity_id == building_id:
-			if not entity_belongs_to_me(entity): continue
-			# 同类型可能有多个建筑；升级建筑必须是当前可升级的那一个，
-			# 不能只看第一个（第一个满级后会导致后面同类建筑永远不升级）
-			if not entity.can_upgrade(): continue
-			var upgrade_cost: Dictionary = entity.get_upgrade_cost()
-			if _research_age_reserve_active() and not _can_pay_with_reserve(upgrade_cost, _research_age_reserve_cost()):
-				continue
-			if entity.perform_upgrade(battle):
-				var cfg := EntityDatabase.get_config(building_id)
-				_log_ai_command("升级", "%s Lv%d" % [String(cfg.get("name", building_id)), int(entity.upgrade_level) + 1], "upgrade:%d" % building_id)
-				return
+	var target = _find_upgrade_target(building_id)
+	if target != null and _commit_upgrade(target, building_id):
+		return
 	# 没有可升级目标：把原因留给失败指令面板。
 	var cfg2 := EntityDatabase.get_config(building_id)
 	_log_ai_failure("升级", String(cfg2.get("name", building_id)), "资源不足或已满级", "upgrade:%d" % building_id)
 
-# ═══ 建筑修理（AI 决策）═══
-# 只处理「自己的、非主城、受损且附近没有敌方部队」的建筑：
-# Building.can_repair() 对 AI 建筑已经排除了主城/满血/建造中/升级中/已在修理/10 米内有敌军的情况，
-# 这里只再叠加资源余量与并发限制，然后直接 perform_repair()（扣费在 Building 内完成）。
+
+# 升级目标选择：同类型可能有多座建筑，满级/被预留的跳过继续找下一座，
+# 不能只看第一座（第一座满级后会让同类建筑永远不升级）。
+func _find_upgrade_target(building_id: int):
+	for entity in battle.entities.get_children():
+		if not (entity is Building) or entity.health <= 0 or entity.entity_id != building_id:
+			continue
+		if not entity_belongs_to_me(entity):
+			continue
+		if not entity.can_upgrade():
+			continue
+		var upgrade_cost: Dictionary = entity.get_upgrade_cost()
+		if _research_age_reserve_active() and not _can_pay_with_reserve(upgrade_cost, _research_age_reserve_cost()):
+			continue
+		return entity
+	return null
+
+
+func _commit_upgrade(entity, building_id: int) -> bool:
+	if not entity.perform_upgrade(battle):
+		return false
+	var cfg := EntityDatabase.get_config(building_id)
+	_log_ai_command("升级", "%s Lv%d" % [String(cfg.get("name", building_id)), int(entity.upgrade_level) + 1], "upgrade:%d" % building_id)
+	return true
+
 func _tick_building_repair() -> void:
 	if battle == null:
 		return
