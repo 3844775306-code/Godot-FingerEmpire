@@ -147,6 +147,12 @@ var _kpi_army40_done: bool = false
 var _kpi_army60_done: bool = false
 var _econ_metric_military_spent_start: float = 0.0
 var _econ_metric_military_spent: float = 0.0
+# 农民效率累计（秒）：总时长、空闲、实际工作、赶路、卡住。
+var _eff_total_sec: float = 0.0
+var _eff_idle_sec: float = 0.0
+var _eff_active_sec: float = 0.0
+var _eff_travel_sec: float = 0.0
+var _eff_stuck_sec: float = 0.0
 var _territory_timer: float = 120.0
 var _hunt_target = null
 var _hunt_target_id: int = -1
@@ -1455,6 +1461,13 @@ func _build_backoff_seconds(reason: String) -> float:
 		return 0.0
 	return 1.0
 
+func _wanted_skip(building_id: int, reason: String) -> void:
+	var key: int = int(building_id)
+	if not stat_wanted_skip.has(key):
+		stat_wanted_skip[key] = {}
+	var d: Dictionary = stat_wanted_skip[key]
+	d[reason] = int(d.get(reason, 0)) + 1
+
 func _inc_build_reject(building_id: int, reason: String) -> void:
 	var key: int = int(building_id)
 	if not stat_build_reject.has(key):
@@ -1471,6 +1484,8 @@ func build_stats() -> Dictionary:
 		"first_ok": stat_build_first_ok.duplicate(),
 		"upgrade_try": stat_upgrade_try.duplicate(),
 		"upgrade_ok": stat_upgrade_ok.duplicate(),
+		"wanted_try": stat_wanted_try.duplicate(),
+		"wanted_skip": stat_wanted_skip.duplicate(true),
 	}
 
 func _log_ai_failure(kind: String, label: String, reason: String, action_key: String = "") -> void:
@@ -3060,11 +3075,44 @@ func _update_kpi_timings() -> void:
 		if _kpi_infantry_done and _kpi_siege_done:
 			break
 
+func _sample_worker_efficiency(dt: float) -> void:
+	if battle == null or dt <= 0.0:
+		return
+	for e in battle.entities.get_children():
+		if not (e is Army) or e.health <= 0 or int(e.entity_id) != 10:
+			continue
+		if not entity_belongs_to_me(e):
+			continue
+		_eff_total_sec += dt
+		var order := String(e.current_order)
+		var has_task: bool = order != "" and order != "idle"
+		if not has_task:
+			_eff_idle_sec += dt
+			continue
+		var tgt = e.current_target
+		var active: bool = false
+		if tgt != null and is_instance_valid(tgt):
+			var d: float = e.global_position.distance_to(tgt.global_position)
+			if order == "gather" and tgt is WorldResource and d <= 3.2:
+				active = true
+			elif order in ["build", "repair"] and tgt is Building:
+				active = d <= 4.0 and (tgt.build_timer > 0.0 or tgt.health < tgt.max_health)
+		if active:
+			_eff_active_sec += dt
+			continue
+		# 交付回城是必要的赶路，不应误判为卡住。
+		var speed: float = e.velocity.length() if e is CharacterBody3D else 0.0
+		if order == "deliver" or speed >= 0.2:
+			_eff_travel_sec += dt
+		else:
+			_eff_stuck_sec += dt
+
 func _update_economy_metrics(delta: float) -> void:
 	_econ_metric_timer -= delta
 	if _econ_metric_timer > 0.0 or battle == null:
 		return
 	_econ_metric_timer = 1.0
+	_sample_worker_efficiency(1.0)
 	_update_kpi_timings()
 	if count_unit(10) < 15:
 		return
@@ -3110,6 +3158,7 @@ func _update_economy_metrics(delta: float) -> void:
 	var active: float = maxf(_econ_metric_active_sec, 0.001)
 	var military_spent: float = maxf(0.0, _econ_metric_military_spent - _econ_metric_military_spent_start)
 	var total_spent: float = spent_now - _econ_metric_spent_start
+	var work_total: float = maxf(_eff_total_sec - _eff_idle_sec, 0.001)
 	_econ_metric_cache = {
 		"workers": count_unit(10),
 		"active_sec": _econ_metric_active_sec,
@@ -3133,6 +3182,12 @@ func _update_economy_metrics(delta: float) -> void:
 			"army20": _kpi_army20_t,
 			"army40": _kpi_army40_t,
 			"army60": _kpi_army60_t,
+		},
+		"worker_efficiency": {
+			"idle_rate": _eff_idle_sec / maxf(_eff_total_sec, 0.001),
+			"work_efficiency": _eff_active_sec / work_total,
+			"stuck_rate": _eff_stuck_sec / work_total,
+			"travel_rate": _eff_travel_sec / work_total,
 		},
 	}
 
@@ -4102,7 +4157,9 @@ var stat_build_reject: Dictionary = {}       # id -> {原因: 次数}
 var stat_build_first_try: Dictionary = {}    # id -> 首次尝试时间
 var stat_build_first_ok: Dictionary = {}     # id -> 首次成功时间
 var stat_upgrade_try: Dictionary = {}        # id -> 升级尝试
-var stat_upgrade_ok: Dictionary = {}         # id -> 升级成功
+var stat_upgrade_ok: Dictionary = {}
+var stat_wanted_try: Dictionary = {}
+var stat_wanted_skip: Dictionary = {}         # id -> 升级成功
 
 # 花费统计：key = "build:<id>" / "upgrade:<id>" / "train:<id>" / "ladder"
 var stat_spend: Dictionary = {}
@@ -6034,20 +6091,28 @@ func _process_line_1():
 			upgrade_building(b_id)
 			
 	for b_id in wanted_buildings:
+		stat_wanted_try[int(b_id)] = int(stat_wanted_try.get(int(b_id), 0)) + 1
 		# 船坞在开局 4 分钟内降为"可选"：它吃 150 木 + 石头，对 5 分钟爆兵没有贡献。
 		if int(b_id) == 23 and battle != null and float(battle.game_time) < 240.0:
+			_wanted_skip(b_id, "time_gate")
 			continue
 		# 富资源时允许同类建筑一轮连铺最多 3 个（原来每轮只 1 个，
 		# 有 20 个目标也要 20 轮 × 决策间隔才下得完单）。
 		var batch: int = 3 if _rich_throughput() else 1
 		for _bi in range(batch):
 			var target = _effective_producer_target(b_id)
-			if count_building(b_id) >= target or not can_afford_building(b_id):
+			if count_building(b_id) >= target:
+				_wanted_skip(b_id, "at_target")
+				break
+			if not can_afford_building(b_id):
+				_wanted_skip(b_id, "no_afford")
 				break
 			var bpos = _get_build_position(b_id)
 			if bpos == Vector3.ZERO:
+				_wanted_skip(b_id, "no_pos")
 				break
 			if not build_building(b_id, bpos):
+				_wanted_skip(b_id, "build_fail")
 				break
 			
 	_ai_expand_territory()
@@ -7727,6 +7792,12 @@ func update_debug_label():
 			float(em.get("conversion_rate", 0.0)), float(em.get("army_conversion_rate", 0.0)),
 			float(em.get("civil_conversion_rate", 0.0)),
 			float(em.get("gather_rate", 0.0)), fail_total]
+		var we: Dictionary = em.get("worker_efficiency", {})
+		_eco_rtl.text += "\n[color=#b8d8a8]🧑‍🌾 空闲%.1f%% ｜ 干活%.1f%% ｜ 赶路%.1f%% ｜ 卡住%.1f%%[/color]" % [
+			float(we.get("idle_rate", 0.0)) * 100.0,
+			float(we.get("work_efficiency", 0.0)) * 100.0,
+			float(we.get("travel_rate", 0.0)) * 100.0,
+			float(we.get("stuck_rate", 0.0)) * 100.0]
 	if _eco_title: _eco_title.text = "[color=#7cc4ff]▸ 💰 经济 %d[/color]" % eco_total
 
 	var mil_units = [[11,"步"],[12,"弓"],[13,"战船"],[15,"骑"],[16,"炮"],[17,"投石"],[18,"攻城"],[19,"侦察"],
