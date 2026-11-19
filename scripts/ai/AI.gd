@@ -270,6 +270,7 @@ var _last_produce_reject: String = ""
 var _last_build_reject: String = ""
 var _last_build_reject_by_id: Dictionary = {}
 var _build_position_fail_until: Dictionary = {}
+var _build_retry_at_by_id: Dictionary = {}
 var _situation_checks: int = 0
 var _situation_mismatch_total: int = 0
 # 防御建筑驻军：AI 会把部分闲置士兵/农民送进箭塔、炮塔和城堡，
@@ -1498,6 +1499,15 @@ func _base_under_attack() -> bool:
 
 # 最终落位校验：AI 的所有建造入口（随机仓库、防线规划、补建队列）都必须过这一关，
 # 防止建筑重叠、建到水面/山坡上，或直接压住资源点。
+func _position_in_own_vision(pos: Vector3) -> bool:
+	if battle == null:
+		return true
+	var world_pos := Vector3(pos.x, 0.0, pos.z)
+	for e in battle.entities.get_children():
+		if e is GameEntity and e.health > 0 and entity_belongs_to_me(e):
+			if e.global_position.distance_to(world_pos) <= maxf(float(e.vision_range), 1.0):
+				return true
+	return false
 func _can_place_ai_building(building_id: int, pos: Vector3) -> bool:
 	var half = RTSConfig.MAP_SIZE / 2.0
 	var gx = int(round(pos.x + half))
@@ -1686,16 +1696,22 @@ func _ladder_support_count(pos: Vector3, radius: float) -> int:
 	return count
 
 func build_building(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
+	if battle != null and float(_build_retry_at_by_id.get(building_id, 0.0)) > float(battle.game_time):
+		return false
 	_last_build_reject = ""
 	var ok: bool = _build_building_impl(building_id, pos, facing)
 	if ok:
 		var cfg := EntityDatabase.get_config(building_id)
 		_last_build_reject_by_id.erase(building_id)
+		_build_retry_at_by_id.erase(building_id)
 		_log_ai_command("建造", String(cfg.get("name", building_id)), "build:%d" % building_id)
 	else:
 		var cfg2 := EntityDatabase.get_config(building_id)
 		var reason := _last_build_reject if _last_build_reject != "" else "资源不足/没有合法位置/没有建造者"
 		_last_build_reject_by_id[building_id] = reason
+		# 同一建筑失败后短暂退避，避免每个决策周期重复刷同一个失败原因。
+		if battle != null:
+			_build_retry_at_by_id[building_id] = float(battle.game_time) + 3.0
 		_log_ai_failure("建造", String(cfg2.get("name", building_id)), reason, "build:%d" % building_id)
 	return ok
 
@@ -3251,13 +3267,13 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 				if not (entity is Building or entity is WorldResource) or entity.health <= 0: continue
 				if test.distance_to(entity.global_position) < (radius + entity.body_radius + 2.0):
 					overlap = true; break
-			if not overlap and _is_valid_build_ground(test) and _can_place_ai_building(building_id, test):
+			if not overlap and _is_valid_build_ground(test) and _position_in_own_vision(test) and (not _enemy_army_within(test) or _base_under_attack()) and _can_place_ai_building(building_id, test):
 				return test
 	# 兜底也要走地形校验；找不到就返回 ZERO 让调用方跳过，绝不能盲目偏移硬塞
 	for dist in [20, 26, 32, 38]:
 		for _fb in range(12):
 			var fp = near_pos + Vector3(cos(SimRandom.randf_range(0, TAU))*dist, 0, sin(SimRandom.randf_range(0, TAU))*dist)
-			if _is_valid_build_ground(fp) and _can_place_ai_building(building_id, fp): return fp
+			if _is_valid_build_ground(fp) and _position_in_own_vision(fp) and (not _enemy_army_within(fp) or _base_under_attack()) and _can_place_ai_building(building_id, fp): return fp
 	return Vector3.ZERO
 
 # 基地被压制时，优先把民居/兵营补在敌军来的反方向，而不是继续围着主城
@@ -7181,3 +7197,6 @@ func get_situation_summary() -> Dictionary:
 	d["pipeline"] = _pipeline.debug_snapshot()
 	d["shore"] = {"blocked_moves": _land_blocked_moves, "unstick": _shore_stuck_fixes}
 	return d
+
+
+
