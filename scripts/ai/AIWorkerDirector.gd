@@ -32,6 +32,8 @@ var _last_rebalance_at: float = -1.0
 var _last_rebalance_moved: int = 0
 var _last_gather_quota: Dictionary = {}
 var _last_gather_current: Dictionary = {}
+var _no_path_streak: Dictionary = {}
+var _last_no_path_workers: int = 0
 # uid -> 逃跑前的资源点；危险解除后优先回到原资源点。
 var _flee_resume: Dictionary = {}
 # uid -> {unit, building, kind, source, created_at, assigned_at, expires_at}
@@ -74,6 +76,8 @@ func allocate() -> void:
 	_sync_roster()
 	var workers: Array = _live_workers()
 	ai.desired_worker_count = _worker_target_count()
+	_recover_stuck_gatherers(workers)
+	_ensure_stone_coverage(workers)
 	_trim_excess_builders(workers)
 
 	# 食物/稀缺资源救急仍然复用旧实现，第 3 阶段再收编。
@@ -142,6 +146,57 @@ func _count_build_orders() -> int:
 
 # 建造者不得超过总农民的 35%（至少留 2 个，最多 5 个），
 # 否则容易出现“10/12 个农民都在建造、采集人数为 0”的经济停摆。
+# 农民显示“采集中”但既没有有效资源目标、也没有 A* 路径时，连续两轮
+# （约 6 秒）恢复为空闲，让 _assign_idle 重新派单；否则会永久站着。
+func _recover_stuck_gatherers(workers: Array) -> void:
+	var no_path := 0
+	for w in workers:
+		if not is_instance_valid(w) or w.health <= 0:
+			continue
+		if String(w.current_order) != "gather":
+			_no_path_streak.erase(w.get_instance_id())
+			continue
+		var uid: int = w.get_instance_id()
+		var tgt = w.current_target
+		var valid_target: bool = tgt != null and is_instance_valid(tgt) and tgt is WorldResource
+		var mv = w.get("_movement")
+		var no_route := false
+		if mv != null:
+			no_route = mv.astar_path.is_empty() and not bool(mv._pending_path) \
+					and not bool(mv.move_path_failed)
+		if not valid_target or (no_route and w.global_position.distance_to(tgt.global_position) > 2.0 \
+				and (not w.has_method("_combat_edge_distance") or w._combat_edge_distance(tgt) > 2.0)):
+			no_path += 1
+			_no_path_streak[uid] = int(_no_path_streak.get(uid, 0)) + 1
+			if int(_no_path_streak[uid]) >= 2:
+				_no_path_streak.erase(uid)
+				w.current_order = ""
+				w.current_target = null
+				if mv != null:
+					mv.stop()
+		else:
+			_no_path_streak.erase(uid)
+	_last_no_path_workers = no_path
+
+# 石头低于 25% 且没有任何农民锁定石矿时，强制补一个人。
+# 这解决“地图上明明有少量石矿，但配额重排没轮到、统计一直显示 0 人”的盲区。
+func _ensure_stone_coverage(workers: Array) -> void:
+	if ai == null or ai.battle == null or float(_ctx.game_time()) < 10.0:
+		return
+	if _ctx.resource_ratio("stone") >= 0.25 or int(_gather_target_counts().get("stone", 0)) > 0:
+		return
+	for w in workers:
+		if not is_instance_valid(w) or w.health <= 0:
+			continue
+		if _ctx.worker_is_fleeing(w) or _is_garrisoned(w):
+			continue
+		if String(w.current_order) == "build" or _builder_reservations.has(w.get_instance_id()):
+			continue
+		var target = _ctx.find_best_resource_for_worker(w, {"stone": 100})
+		if target != null:
+			w.gather_at(target)
+			return
+
 func _trim_excess_builders(workers: Array) -> void:
 	var cap: int = clampi(int(ceil(float(workers.size()) * 0.35)), 2, 5)
 	var building_workers: Array = []
@@ -541,10 +596,9 @@ func _count_queued_workers() -> int:
 	return total
 
 func _worker_target_count() -> int:
-	if _phase_v() >= 2:
+	# 发展期也补到 15：旧逻辑发展期上限 12，玩家会看到 AI 正好卡在 12 个农民。
+	if _phase_v() >= 1:
 		return 15
-	if _phase_v() == 1:
-		return 12
 	return 8
 
 func _worker_floor_count() -> int:
@@ -790,6 +844,7 @@ func debug_snapshot() -> Dictionary:
 		"rebalance_count": _rebalance_count,
 		"rebalance_at": _last_rebalance_at,
 		"rebalance_moved": _last_rebalance_moved,
+		"no_path_workers": _last_no_path_workers,
 		"gather_quota": _last_gather_quota,
 		"gather_current": _last_gather_current,
 	}

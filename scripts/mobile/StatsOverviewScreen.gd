@@ -432,6 +432,7 @@ func _make_card(r: Dictionary) -> PanelContainer:
 		int(wg.get("food", 0)), int(wg.get("oil", 0))]
 	worker_line.add_theme_font_size_override("font_size", UILayout.font_dp(9.0))
 	worker_line.add_theme_color_override("font_color", Color(0.62, 0.88, 0.65))
+	worker_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(worker_line)
 
 	# 明细：经济 / 军队 / 建筑

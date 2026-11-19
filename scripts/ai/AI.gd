@@ -1344,7 +1344,14 @@ func can_afford_upgrade(building_id: int) -> bool:
 	return false
 
 # ═══ Production ═══
+const MAX_MILITARY_PER_TYPE: int = 10
+
 func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
+	# 军事单位每种最多 10 个；计数包含生产队列里尚未出来的单位。
+	var _cap_cfg: Dictionary = EntityDatabase.get_config(unit_id)
+	if int(_cap_cfg.get("target_type", 0)) > 0 and count_unit(unit_id) >= MAX_MILITARY_PER_TYPE:
+		_last_produce_reject = "type_cap"
+		return false
 	var _trace_seq: int = AITraceScript.command("recruit", "produce_unit", {"unit": unit_id, "rule": trace_rule})
 	_last_produce_reject = ""
 	var _trace_ok: bool = _produce_unit_impl(unit_id)
