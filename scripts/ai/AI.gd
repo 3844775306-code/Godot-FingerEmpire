@@ -1410,6 +1410,7 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	if _trace_ok:
 		stat_produce_ok += 1
 		stat_produced_units[int(unit_id)] = int(stat_produced_units.get(int(unit_id), 0)) + 1
+		_record_spend("train:%d" % int(unit_id), EntityDatabase.get_config(unit_id).get("cost", {}))
 		var cfg := EntityDatabase.get_config(unit_id)
 		if _is_land_combat_unit(unit_id):
 			for ck in cfg.get("cost", {}):
@@ -2126,6 +2127,7 @@ func _commit_build(c: Dictionary) -> bool:
 		b.look_at(face_target, Vector3.UP)
 	b.start_construction(5.0, cfg)
 	stat_foundations += 1
+	_record_spend("build:%d" % id, c["cost"])
 	if builder != null and is_instance_valid(builder):
 		battle.assign_builders(b, [builder.get_instance_id()])
 		if _worker_director != null:
@@ -2144,14 +2146,15 @@ func _commit_build(c: Dictionary) -> bool:
 	return true
 
 
-func upgrade_building(building_id: int):
+func upgrade_building(building_id: int) -> bool:
 	stat_upgrade_try[int(building_id)] = int(stat_upgrade_try.get(int(building_id), 0)) + 1
 	var target = _find_upgrade_target(building_id)
 	if target != null and _commit_upgrade(target, building_id):
-		return
+		return true
 	# 没有可升级目标：把原因留给失败指令面板。
 	var cfg2 := EntityDatabase.get_config(building_id)
 	_log_ai_failure("升级", String(cfg2.get("name", building_id)), "资源不足或已满级", "upgrade:%d" % building_id)
+	return false
 
 
 # 升级目标选择：同类型可能有多座建筑，满级/被预留的跳过继续找下一座，
@@ -2172,8 +2175,10 @@ func _find_upgrade_target(building_id: int):
 
 
 func _commit_upgrade(entity, building_id: int) -> bool:
+	var _up_cost: Dictionary = entity.get_upgrade_cost() if entity.has_method("get_upgrade_cost") else {}
 	if not entity.perform_upgrade(battle):
 		return false
+	_record_spend("upgrade:%d" % int(building_id), _up_cost)
 	stat_upgrade_ok[int(building_id)] = int(stat_upgrade_ok.get(int(building_id), 0)) + 1
 	var cfg := EntityDatabase.get_config(building_id)
 	_log_ai_command("升级", "%s Lv%d" % [String(cfg.get("name", building_id)), int(entity.upgrade_level) + 1], "upgrade:%d" % building_id)
@@ -2802,8 +2807,10 @@ func _state_development(_delta):
 			var _castle = get_peer_castle(my_peer_id)
 			var _target_lv = _ci + 3
 			if _castle and _castle.upgrade_level < _target_lv and can_afford_upgrade(20):
-				upgrade_building(20)
-				_castle_rush_done[_ci] = true
+				# 只有真正升上去才标记该档完成：原来无论成败都置 true，
+				# 那一次升级没成功（正在升级/队列冲突）就永远不再重试。
+				if upgrade_building(20):
+					_castle_rush_done[_ci] = true
 			
 	# Upgrade cycle toggle
 	var defending: bool = _is_defending()
@@ -3941,6 +3948,17 @@ var stat_build_first_ok: Dictionary = {}     # id -> 首次成功时间
 var stat_upgrade_try: Dictionary = {}        # id -> 升级尝试
 var stat_upgrade_ok: Dictionary = {}         # id -> 升级成功
 
+# 花费统计：key = "build:<id>" / "upgrade:<id>" / "train:<id>" / "ladder"
+var stat_spend: Dictionary = {}
+
+func _record_spend(key: String, cost: Dictionary) -> void:
+	if cost.is_empty():
+		return
+	var d: Dictionary = stat_spend.get(key, {})
+	for k in cost.keys():
+		d[String(k)] = int(d.get(String(k), 0)) + int(cost[k])
+	stat_spend[key] = d
+
 var stat_produce_calls: int = 0
 var stat_produce_ok: int = 0
 var stat_produce_fail: Dictionary = {}
@@ -4037,6 +4055,9 @@ func army_stats() -> Dictionary:
 		"produced": stat_produced_units.duplicate(),
 		"first_seen": _unit_first_seen.duplicate(),
 	}
+
+func spend_stats() -> Dictionary:
+	return stat_spend.duplicate(true)
 
 func produce_stats() -> Dictionary:
 	return {

@@ -221,6 +221,7 @@ func _run_seed(seed_id: int) -> void:
 	_dump_buildings(seed_id)
 	_dump_armies(seed_id, ais)
 	_dump_build_stats(seed_id, ais)
+	_dump_spend(seed_id, ais)
 	var summary: Dictionary = _summarize(seed_id, rows, end_reason, ais.size())
 	_summaries.append(summary)
 	print("[SELFPLAY] seed=%d done reason=%s samples=%d wall=%.1fs" % [
@@ -510,6 +511,23 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 				p.store_line(",".join(parts))
 		p.close()
 	return samples_path
+
+func _dump_spend(seed_id: int, ais: Array) -> void:
+	var out: Array = []
+	for ai in ais:
+		if not is_instance_valid(ai):
+			continue
+		out.append({
+			"seed": seed_id, "peer": int(ai.my_peer_id), "t": float(_battle.game_time),
+			"spend": ai.spend_stats() if ai.has_method("spend_stats") else {},
+			"resources": ai._get_resources() if ai.has_method("_get_resources") else {},
+			"castle_lv": int(ai.get_peer_castle(ai.my_peer_id).upgrade_level) if ai.get_peer_castle(ai.my_peer_id) != null else 0,
+		})
+	var path: String = "%s/spend_seed_%d.json" % [_out_root, seed_id]
+	var f: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"seed": seed_id, "peers": out}, "  "))
+		f.close()
 
 func _dump_build_stats(seed_id: int, ais: Array) -> void:
 	# 每 AI 每类建筑的「尝试/成功/失败原因/首次尝试与成功时间/升级次数」。
