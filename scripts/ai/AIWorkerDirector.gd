@@ -43,6 +43,8 @@ var _build_requests: Dictionary = {}
 var _processing_build_request: bool = false
 const BUILD_REQUEST_TTL: float = 30.0
 const BUILD_REQUEST_TRIES: int = 3
+# 专职工匠：在 15 个采集农民之外额外养 5 个，只负责建造/修理，不去采集。
+const DEDICATED_BUILDERS: int = 5
 # 每次重排最多改派 2 人：一次把 10 个农民全部换资源会导致现场像“集体抖动”，
 # 而且下个采样点库存变化后配额又会反向跳。
 const REBALANCE_MOVES_PER_TICK: int = 2
@@ -102,7 +104,7 @@ func ensure_worker_count(workers: Array = []) -> bool:
 	var queued: int = _count_queued_workers()
 	var total: int = live + queued
 	var floor_count: int = _worker_floor_count()
-	var target: int = _worker_target_count()
+	var target: int = _worker_total_target()
 
 	if total >= target:
 		_last_train_block = "at_target"
@@ -188,6 +190,8 @@ func _ensure_stone_coverage(workers: Array) -> void:
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
 			continue
+		if w.has_meta("ai_dedicated_builder"):
+			continue
 		if _ctx.worker_is_fleeing(w) or _is_garrisoned(w):
 			continue
 		if String(w.current_order) == "build" or _builder_reservations.has(w.get_instance_id()):
@@ -255,7 +259,9 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 		var order: String = String(w.current_order)
 		var work_id: int = int(w.get("_work_target_id"))
 		var priority: int = 99
-		if order == "" or order == "idle":
+		if w.has_meta("ai_dedicated_builder"):
+			priority = -1
+		elif order == "" or order == "idle":
 			priority = 0
 		elif order == "gather" and work_id == -1:
 			priority = 1
@@ -484,6 +490,37 @@ func _sync_roster() -> void:
 			"target": _target_desc(entity.current_target),
 			"pos": entity.global_position,
 		}
+	# 超过 15 个采集农民后，多出来的人逐步转为专职工匠，最多 5 个。
+	var dedicated: int = 0
+	for uid in seen:
+		if seen[uid]["unit"].has_meta("ai_dedicated_builder"):
+			dedicated += 1
+	if seen.size() > _worker_target_count() and dedicated < DEDICATED_BUILDERS:
+		var candidates: Array = []
+		for uid in seen:
+			var w = seen[uid]["unit"]
+			if w.has_meta("ai_dedicated_builder"):
+				continue
+			if w.current_target == null and (String(w.current_order) == "" or String(w.current_order) == "idle"):
+				candidates.append(w)
+		for uid in seen:
+			if candidates.size() >= DEDICATED_BUILDERS - dedicated:
+				break
+			var w2 = seen[uid]["unit"]
+			if not w2.has_meta("ai_dedicated_builder") and not candidates.has(w2):
+				candidates.append(w2)
+		for w3 in candidates:
+			if seen.size() <= _worker_target_count() or dedicated >= DEDICATED_BUILDERS:
+				break
+			w3.set_meta("ai_dedicated_builder", true)
+			# 转为专职工匠后立即停止采集，避免继续占着资源点。
+			if w3.current_target is WorldResource:
+				w3.current_order = ""
+				w3.current_target = null
+				w3._work_target_id = -1
+				if w3.has_method("stop_movement"):
+					w3.stop_movement()
+			dedicated += 1
 	_workers = seen
 
 func _classify(worker, now: float) -> int:
@@ -491,6 +528,8 @@ func _classify(worker, now: float) -> int:
 		return ROLE_FLEE
 	if _is_garrisoned(worker):
 		return ROLE_GARRISON
+	if worker.has_meta("ai_dedicated_builder"):
+		return ROLE_BUILDER
 	var tgt = worker.current_target
 	if String(worker.current_order) == "build":
 		return ROLE_BUILDER
@@ -605,6 +644,17 @@ func _count_queued_workers() -> int:
 				total += 1
 	return total
 
+func _worker_total_target() -> int:
+	return _worker_target_count() + DEDICATED_BUILDERS
+
+func _count_dedicated_builders(workers: Array = []) -> int:
+	var arr: Array = workers if not workers.is_empty() else _live_workers()
+	var n: int = 0
+	for w in arr:
+		if w != null and is_instance_valid(w) and w.has_meta("ai_dedicated_builder"):
+			n += 1
+	return n
+
 func _worker_target_count() -> int:
 	# 发展期也补到 15：旧逻辑发展期上限 12，玩家会看到 AI 正好卡在 12 个农民。
 	if _phase_v() >= 1:
@@ -622,6 +672,8 @@ func _worker_floor_count() -> int:
 func _assign_idle(workers: Array) -> void:
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
+			continue
+		if w.has_meta("ai_dedicated_builder"):
 			continue
 		if _ctx.worker_is_fleeing(w):
 			continue
@@ -667,6 +719,8 @@ func _reassign_full(workers: Array) -> void:
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
 			continue
+		if w.has_meta("ai_dedicated_builder"):
+			continue
 		if _ctx.worker_is_fleeing(w) or String(w.current_order) == "deliver":
 			continue
 		var tgt = w.current_target
@@ -697,7 +751,7 @@ func _periodic_rebalance(workers: Array) -> void:
 		total_weight += float(scarcity[rk])
 	if total_weight <= 0.0:
 		return
-	var gather_workforce: float = float(maxi(1, workers.size() - _count_build_orders()))
+	var gather_workforce: float = float(maxi(1, workers.size() - _count_build_orders() - _count_dedicated_builders(workers)))
 	var new_quota: Dictionary = {}
 	for rk in scarcity:
 		new_quota[rk] = float(scarcity[rk]) / total_weight * gather_workforce
@@ -728,6 +782,8 @@ func _periodic_rebalance(workers: Array) -> void:
 	var idle: Array = []
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
+			continue
+		if w.has_meta("ai_dedicated_builder"):
 			continue
 		if _ctx.worker_is_fleeing(w) or _is_garrisoned(w) or String(w.current_order) == "build" \
 				or _builder_reservations.has(w.get_instance_id()):
@@ -859,7 +915,9 @@ func debug_snapshot() -> Dictionary:
 	return {
 		"live": _workers.size(),
 		"queued": _count_queued_workers(),
-		"target": _worker_target_count(),
+		"target": _worker_total_target(),
+		"gather_target": _worker_target_count(),
+		"dedicated_builders": _count_dedicated_builders(),
 		"floor": _worker_floor_count(),
 		"roles": _role_counts(),
 		"builders": _builder_reservations.size(),
