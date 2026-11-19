@@ -156,7 +156,7 @@ func _init_data():
 			"produces": [ {"unit_id": 10, "cooldown": 3.0, "queue_limit": 5}, {"unit_id": 19, "cooldown": 4.0, "queue_limit": 5}, {"unit_id": 5, "cooldown": 8.0, "queue_limit": 3}, {"unit_id": 6, "cooldown": 10.0, "queue_limit": 3}, {"unit_id": 64, "cooldown": 12.0, "queue_limit": 3} ],
 			"upgrades": [
 				{ "level": 2, "cost": {"wood": 50, "stone": 50}, "health_bonus": 200, "melee_armor_bonus": 1, "shield_armor_bonus": 1, "unlocks_unit": 19},
-				{ "level": 3, "cost": {"stone": 200, "gold": 150}, "health_bonus": 300, "melee_armor_bonus": 1, "shield_armor_bonus": 1, "unlocks_unit": 5 },
+				{ "level": 3, "cost": {"stone": 125, "gold": 150}, "health_bonus": 300, "melee_armor_bonus": 1, "shield_armor_bonus": 1, "unlocks_unit": 5 },
 				{ "level": 4, "cost": {"gold": 300, "oil": 200}, "health_bonus": 400, "melee_armor_bonus": 1, "shield_armor_bonus": 1, "unlocks_unit": 6 },
 				{ "level": 5, "cost": {"gold": 500, "oil": 400}, "health_bonus": 500, "melee_armor_bonus": 2, "shield_armor_bonus": 2 }
 			]

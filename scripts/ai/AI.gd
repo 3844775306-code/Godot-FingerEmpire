@@ -1359,6 +1359,9 @@ func can_afford_building(building_id: int) -> bool:
 	if int(building_id) != 28 and _castle_reserve_active() \
 			and not _can_pay_with_reserve(cost, _castle_reserve_cost()):
 		return false
+	# 主城石头护栏：主城没到目标等级前，别把石头花到不够升主城
+	if _castle_guard_blocks(cost, building_id):
+		return false
 	return true
 
 func can_afford_upgrade(building_id: int) -> bool:
@@ -1382,6 +1385,9 @@ func can_afford_upgrade(building_id: int) -> bool:
 				# 主城升级预留：其他建筑的升级不能把主城升级钱花掉
 				if int(building_id) != 20 and int(building_id) != 28 and _castle_reserve_active() \
 						and not _can_pay_with_reserve(cost, _castle_reserve_cost()):
+					return false
+				# 主城石头护栏（同上）
+				if _castle_guard_blocks(cost, building_id):
 					return false
 				return true
 	return false
@@ -2086,6 +2092,11 @@ func _build_gate_reserve(c: Dictionary) -> String:
 			and not _can_pay_with_reserve(c["cost"], _castle_reserve_cost()):
 		_release_build_builder(c, "reserve")
 		return "资源被升级/科技预留"
+	# 主城石头护栏：主城还没到节奏目标等级时，兵营/塔/船坞等不许把石头吃到
+	# 低于主城下一级的石头需求。
+	if _castle_guard_blocks(c["cost"], int(c["id"])):
+		_release_build_builder(c, "castle_stone")
+		return "石头留给主城升级"
 	_release_build_builder(c, "reserve")
 	return "资源被升级/科技预留"
 
@@ -2637,6 +2648,30 @@ func _castle_reserve_cost() -> Dictionary:
 func _castle_reserve_active() -> bool:
 	return not _castle_reserve_cost().is_empty()
 
+# 主城石头护栏：主城还没到当前节奏目标等级时，非关键建筑/升级不能把石头花到
+# 低于"主城下一级石头需求"——保证 2.5/5/8 分钟节奏点有钱可升。
+# 民居、主城本身不受限（民居决定人口、主城就是目标）。
+func _castle_stone_guard() -> int:
+	var target_lv: int = _castle_rush_target_level()
+	if target_lv <= 0:
+		return 0
+	var castle = get_peer_castle(my_peer_id)
+	if castle == null or not is_instance_valid(castle) or not castle.can_upgrade():
+		return 0
+	var need: Dictionary = castle.get_upgrade_cost()
+	return int(need.get("stone", 0))
+
+func _castle_guard_blocks(cost: Dictionary, building_id: int) -> bool:
+	if int(building_id) in [20, 28]:
+		return false
+	var guard: int = _castle_stone_guard()
+	if guard <= 0:
+		return false
+	var stone_cost: int = int(cost.get("stone", 0))
+	if stone_cost <= 0:
+		return false
+	return int(_get_resources().get("stone", 0)) - stone_cost < guard
+
 func _compute_research_age_reserve() -> Dictionary:
 	if battle == null or not battle.has_method("is_research_mode") or not battle.is_research_mode():
 		return {}
@@ -2769,7 +2804,9 @@ func _state_production(_delta):
 			phase = Phase.DEVELOPMENT
 	elif production_step == 1:
 		# 船坞/渔船/仓库都只是可选开局动作，任何一项失败都不能让 AI 永远停在 PRODUCTION
-		if count_building(23) < 1 and _ai_can_build(23) and can_afford_building(23):
+		if battle != null and float(battle.game_time) < 240.0:
+			pass
+		elif count_building(23) < 1 and _ai_can_build(23) and can_afford_building(23):
 			_cache_shipyard_location()
 			if cached_shipyard_pos != Vector3.ZERO:
 				if build_building(23, cached_shipyard_pos):
@@ -4475,6 +4512,13 @@ func _get_phase_weights() -> Dictionary:
 			w = {"gold": 3.0, "wood": 3.0, "stone": 4.0, "food": 3.0}
 		else:
 			w = {"gold": 4.0, "wood": 2.0, "stone": 5.0, "food": 3.0}
+	# 前期抢石头：主城 2→3 需要 250 石，而 AI 开局只有 100 石、默认采石权重又偏低。
+	# 5 分钟窗口内主城还没到目标等级、石头不足 250 时，把采石权重抬到 4.5，
+	# 保证早期至少 2 个农民在采石。
+	if battle != null and float(battle.game_time) < 300.0:
+		if _castle_rush_target_level() > 0 and int(_get_resources().get("stone", 0)) < 250:
+			w["stone"] = maxf(float(w.get("stone", 0.0)), 4.5)
+			w["food"] = maxf(float(w.get("food", 0.0)), 1.0)
 	# 石油只能由采集船采集，农民的可采列表里没有 oil。
 	# 这里不能再把 oil 加进农民权重，否则 AI 会把农民派到油井边空站。
 	if _food_emergency():
@@ -5871,6 +5915,9 @@ func _process_line_1():
 			upgrade_building(b_id)
 			
 	for b_id in wanted_buildings:
+		# 船坞在开局 4 分钟内降为"可选"：它吃 150 木 + 石头，对 5 分钟爆兵没有贡献。
+		if int(b_id) == 23 and battle != null and float(battle.game_time) < 240.0:
+			continue
 		# 富资源时允许同类建筑一轮连铺最多 3 个（原来每轮只 1 个，
 		# 有 20 个目标也要 20 轮 × 决策间隔才下得完单）。
 		var batch: int = 3 if _rich_throughput() else 1
