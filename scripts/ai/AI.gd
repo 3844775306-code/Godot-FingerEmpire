@@ -499,6 +499,9 @@ func _field_army_target_for(u_id: int) -> int:
 # 不一定非要“溢出”：人口接近上限且资源已经超过 60% 时就应继续补房，
 # 否则会出现“人口 90/90、资源 1700/2300、军队目标掉回 7”的中期停摆。
 func _effective_house_target() -> int:
+	# 测试模式（资源上限百万）：把民居目标抬到 20，用来压测建造吞吐上限。
+	if GameSettings.test_mode_ai_takeover:
+		return maxi(target_house_count, 20)
 	var pop: Dictionary = _get_population()
 	var current: int = int(pop.get("current", 0))
 	var max_pop: int = int(pop.get("max", 0))
@@ -514,6 +517,13 @@ func _effective_house_target() -> int:
 # 兵营造满后如果资源仍然堆积，多补几个生产建筑把资源转成兵力。
 func _effective_producer_target(b_id: int) -> int:
 	var target: int = int(MILITARY_PRODUCER_TARGETS.get(b_id, 1))
+	# 测试模式：提高各类生产建筑数量，用来压测建造吞吐（常规局不受影响）。
+	if GameSettings.test_mode_ai_takeover:
+		if b_id == 21:
+			return 6
+		if b_id == 24 or b_id == 29:
+			return maxi(target, 3)
+		return target + 1
 	# 科研模式的升时代有硬性建筑要求。普通建造目标只保证“有 1 座”，
 	# 到帝国时代却需要 2 座城堡（53）；这里单独抬高目标，否则 AI 永远差建筑。
 	target = maxi(target, _research_age_required_building_target(b_id))
@@ -1780,9 +1790,63 @@ func _own_under_construction_count() -> int:
 	return n
 
 func _build_parallel_limit() -> int:
-	if battle != null and float(battle.game_time) < 300.0:
-		return 3
-	return 4
+	var base: int = 3 if (battle != null and float(battle.game_time) < 300.0) else 4
+	if not _rich_throughput():
+		return base
+	# 资源富余（或测试模式资源拉满）时把工地铺开：上限随农民数增长，
+	# 每 2 个农民允许 1 个工地，硬顶 RICH_PARALLEL_MAX。
+	var by_workers: int = maxi(base, int(float(count_unit(10)) / 2.0))
+	if GameSettings.test_mode_ai_takeover:
+		return mini(by_workers, 20)
+	return mini(by_workers, RICH_PARALLEL_MAX)
+
+
+# 资源富余判定：任一资源连续 10 秒 ≥85% 上限（见 _resource_overflow）。
+# 只在"钱花不出去"时放宽建造吞吐，不影响正常局的节奏。
+func _rich_throughput() -> bool:
+	# 测试模式（资源上限被钉到很大）下恒为真：资源花不完，吞吐就该放宽。
+	if GameSettings.test_mode_ai_takeover:
+		return true
+	return _resource_overflow()
+
+
+const RICH_PARALLEL_MAX: int = 14        # 富资源时同时在建上限
+const STALLED_SITE_INTERVAL: float = 2.0  # 给停工工地补派农民的检查间隔
+var _next_stalled_site_at: float = 0.0
+
+
+# 普通工地缺人兜底：已经拍下地基、但旁边没有农民（或 awaiting_builder）的己方建筑，
+# 每 2 秒最多补派 3 个农民。此前只有"升时代条件建筑"有这套兜底（_ensure_age_pending_builders），
+# 所以民居/兵营/塔的工地一旦缺人就长期空转，白占并行名额。
+func _ensure_stalled_site_builders() -> void:
+	if battle == null or not battle.has_method("assign_builders"):
+		return
+	var now: float = float(battle.game_time)
+	if now < _next_stalled_site_at:
+		return
+	_next_stalled_site_at = now + STALLED_SITE_INTERVAL
+	var fixed: int = 0
+	for b in _cached_buildings():
+		if fixed >= 6:
+			break
+		if not (b is Building) or not is_instance_valid(b) or b.health <= 0:
+			continue
+		if not entity_belongs_to_me(b) or float(b.build_timer) <= 0.0:
+			continue
+		# 有农民正在施工就跳过；只救"没人"或"等着人"的工地。
+		if int(b.get("builder_count_cache")) > 0 and not bool(b.get("awaiting_builder")):
+			continue
+		# 优先走 WorkerDirector（它能把正在采集的农民改派过来）；
+		# battle.assign_builders 只认 _work_target_id == -1 的农民，抽不到采集者。
+		var w = null
+		if _worker_director != null:
+			w = _worker_director.acquire_builder(b.global_position, false, 80.0, "stalled_site")
+		if w == null:
+			continue
+		if battle.assign_builders(b, [w.get_instance_id()]) > 0:
+			if _worker_director != null:
+				_worker_director.on_builder_assigned(w, b, "build")
+			fixed += 1
 
 # 静默失败：外层只记通用原因（"资源不足/没有合法位置/没有建造者"），不覆盖具体原因。
 const GATE_SILENT: String = "<silent>"
@@ -2028,6 +2092,17 @@ func _commit_build(c: Dictionary) -> bool:
 		battle.assign_builders(b, [builder.get_instance_id()])
 		if _worker_director != null:
 			_worker_director.on_builder_assigned(builder, b, "build")
+	# 资源富余时把工地直接塞满 3 个农民（施工速度 1.0/1.5/2.0），
+	# 否则作坊式的一个农民磨一座建筑，钱再多也堆不出建筑量。
+	if _rich_throughput() and _worker_director != null:
+		for _i in range(2):
+			var extra = _worker_director.acquire_builder(b.global_position, false, 80.0, "fill_site")
+			if extra == null:
+				break
+			if battle.assign_builders(b, [extra.get_instance_id()]) > 0:
+				_worker_director.on_builder_assigned(extra, b, "build")
+			else:
+				break
 	return true
 
 
@@ -3046,6 +3121,7 @@ func _decide_stage_5() -> void:
 	_ensure_siege_workshop()
 	_ensure_early_tower_quota()
 	_ensure_house_quota()
+	_ensure_stalled_site_builders()
 
 # 开局 15 秒后仍无兵营时，不允许主城升级抢走木材/石料。
 func _early_barracks_needed() -> bool:
@@ -3092,7 +3168,8 @@ func _ensure_early_tower_quota() -> void:
 	var castle = get_peer_castle(my_peer_id)
 	if castle == null or castle.upgrade_level < 2:
 		return
-	if count_building(25) + count_building(26) >= 2:
+	var tower_target: int = 12 if GameSettings.test_mode_ai_takeover else 2
+	if count_building(25) + count_building(26) >= tower_target:
 		return
 	var b_id: int = 25 if count_building(25) <= count_building(26) else 26
 	if not can_afford_building(b_id):
@@ -3455,6 +3532,11 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 	for dist in [3, 5, 8, 12, 16, 20, 26, 32, 38, 46]:
 		for _try in range(12):
 			var test = near_pos + Vector3(cos(SimRandom.randf_range(0, TAU))*dist, 0, sin(SimRandom.randf_range(0, TAU))*dist)
+			# 主城靠地图边缘时，一半候选点会落在图外，白扔尝试次数。
+			# 把候选点夹回地图内再判断，等于把"图外采样"变成"贴边采样"。
+			var _half: float = RTSConfig.MAP_SIZE / 2.0 - 2.0
+			test.x = clampf(test.x, -_half, _half)
+			test.z = clampf(test.z, -_half, _half)
 			var overlap = false
 			# 旧实现每个候选点都全表扫一遍建筑/资源；6×8 个候选点会放大成
 			# 几十次全场扫描。先用空间索引取附近实体，再按同样半径规则判断。
@@ -3468,8 +3550,17 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 				if not (entity is Building or entity is WorldResource) or entity.health <= 0: continue
 				if test.distance_to(entity.global_position) < (radius + entity.body_radius + 2.0):
 					overlap = true; break
-			if not overlap and _is_valid_build_ground(test) and _position_in_own_vision(test) and (not _enemy_army_within(test) or _base_under_attack()) and _can_place_ai_building(building_id, test):
-				return test
+			if overlap:
+				continue
+			if not _is_valid_build_ground(test):
+				continue
+			if not _position_in_own_vision(test):
+				continue
+			if _enemy_army_within(test) and not _base_under_attack():
+				continue
+			if not _can_place_ai_building(building_id, test):
+				continue
+			return test
 	# 兜底也要走地形校验；找不到就返回 ZERO 让调用方跳过，绝不能盲目偏移硬塞
 	for dist in [20, 26, 32, 38]:
 		for _fb in range(12):

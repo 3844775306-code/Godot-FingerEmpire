@@ -19,7 +19,7 @@ const TICK_INTERVAL: float = 1.0
 const LOG_INTERVAL: float = 5.0
 const TRAIN_COOLDOWN: float = 1.5
 const BUILDER_LEASE: float = 90.0
-const BUILDER_ASSIGN_GRACE: float = 3.0
+const BUILDER_ASSIGN_GRACE: float = 8.0
 
 var ai = null
 # P3.3：模块内计时器统一用 AIClock（按帧推进，不再自己维护浮点计时）。
@@ -112,7 +112,9 @@ func ensure_worker_count(workers: Array = []) -> bool:
 	if _ctx.food_emergency():
 		_last_train_block = "food_crisis"
 		return false
-	if _ctx.all_gather_resources_full():
+	# 资源满仓时不再加农民是常规经济策略；但测试模式（上限被钉到百万）下
+	# 资源永远"满仓"，这条会把农民卡死在 4 个，必须跳过。
+	if _ctx.all_gather_resources_full() and not _ctx.test_mode_rich():
 		_last_train_block = "all_full"
 		return false
 	return _try_train_worker("target")
@@ -215,6 +217,12 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 	var build_workers: int = maxi(_count_build_orders(), _builder_reservations.size())
 	var early_boom: bool = _ctx != null and float(_ctx.game_time()) < 480.0
 	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.25)), 2, 6 if early_boom else 4)
+	# 资源富余时把更多农民转成建造者：钱花不出去时，采集的边际收益是 0，
+	# 把一半农民压到工地才能把资源换成建筑（硬顶 12，保留一半采集）。
+	if _ctx != null and _ctx.rich_throughput():
+		builder_cap = maxi(builder_cap, clampi(int(ceil(float(_workers.size()) * 0.5)), 4, 12))
+		if _ctx.test_mode_rich():
+			builder_cap = maxi(builder_cap, clampi(int(ceil(float(_workers.size()) * 0.6)), 6, 14))
 	if build_workers >= builder_cap and (not critical or build_workers >= builder_cap + 2):
 		return null
 	var now: float = float(_ctx.game_time())
@@ -614,6 +622,9 @@ func _count_dedicated_builders(workers: Array = []) -> int:
 	return n
 
 func _worker_target_count() -> int:
+	# 测试模式（资源上限百万）：农民拉满到 24，用来压测建造/采集吞吐上限。
+	if _ctx != null and _ctx.test_mode_rich():
+		return 24
 	# 发展期也补到 15：旧逻辑发展期上限 12，玩家会看到 AI 正好卡在 12 个农民。
 	if _phase_v() >= 1:
 		return 15

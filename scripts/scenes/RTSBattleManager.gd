@@ -2831,6 +2831,9 @@ func can_produce_official(unit_id: int, building: Building) -> bool:
 
 # 单机多AI：按 owner 刷新资源上限（建筑/仓库/船坞）
 func update_player_limits(owner_id: int):
+	# 测试模式：资源/上限固定为 test_mode_rich_amount，不参与常规重算。
+	if GameSettings.test_mode_ai_takeover and not is_online:
+		return
 	var limits = get_limits_for(owner_id)
 	if limits.is_empty(): return
 	var castle = 0
@@ -4102,6 +4105,9 @@ func demolish_building(building: Building) -> bool:
 
 # ==================== 资源系统 ====================
 func update_resource_limits(team: int):
+	# 测试模式：资源/上限固定为 test_mode_rich_amount，不参与常规重算。
+	if GameSettings.test_mode_ai_takeover and not is_online:
+		return
 	var limits = get_team_resource_limits(team)
 	var castle = 0
 	var warehouse = 0

@@ -117,6 +117,14 @@ func defense_threat_level() -> int:
 	return int(_ai._defense.threat_level) if _ai != null and _ai._defense != null else 0
 
 # ── 地图与时间（只读查询，L2 不再直接摸 battle）──
+# 资源富余（溢压阈值已触发）：建造吞吐可以放宽，农民可以更多转成建造者。
+# 是否处于"资源上限被钉到很大"的测试模式（此时采集盈满/资源告急等判断都无意义）。
+func test_mode_rich() -> bool:
+	return GameSettings.test_mode_ai_takeover
+
+func rich_throughput() -> bool:
+	return bool(_ai._rich_throughput()) if _ai != null and _ai.has_method("_rich_throughput") else false
+
 func game_time() -> float:
 	return float(_ai.battle.game_time) if _ai != null and _ai.battle != null else 0.0
 

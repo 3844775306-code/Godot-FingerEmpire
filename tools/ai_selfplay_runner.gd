@@ -30,6 +30,7 @@ var _progression: String = "research"
 var _fast_mode: bool = false
 var _out_root: String = OUT_ROOT
 var _rich_resources: int = 0
+var _test_mode: bool = false
 
 var _battle: Node = null
 var _frame_us: Array = []
@@ -98,6 +99,8 @@ func _parse_args() -> void:
 				_out_root = v
 			"rich", "ai-res", "ai_res":
 				_rich_resources = maxi(0, int(v))
+			"testmode", "test-mode", "test_mode":
+				_test_mode = v != "0" and v.to_lower() != "false"
 	if _seeds.is_empty():
 		_seeds = [24680]
 
@@ -127,6 +130,10 @@ func _apply_settings(seed_id: int) -> void:
 	GameSettings.progression_mode = GameSettings.ProgressionMode.RESEARCH \
 			if _progression.begins_with("research") else GameSettings.ProgressionMode.CLASSIC
 	GameSettings.fast_mode = _fast_mode
+	# 富资源/测试模式：把 AI 资源上限钉在指定值，否则 update_player_limits 会把它打回 500。
+	if _rich_resources > 0 or _test_mode:
+		GameSettings.test_mode_ai_takeover = true
+		GameSettings.test_mode_rich_amount = _rich_resources if _rich_resources > 0 else 1000000
 	GameSettings.is_ffa = false
 	match _mode:
 		"1v1":
