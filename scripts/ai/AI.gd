@@ -1370,7 +1370,7 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	var _cap_cfg: Dictionary = EntityDatabase.get_config(unit_id)
 	if int(_cap_cfg.get("target_type", 0)) > 0 and count_unit(unit_id) >= MAX_MILITARY_PER_TYPE:
 		_last_produce_reject = "type_cap"
-		_log_ai_failure("生产", String(_cap_cfg.get("name", unit_id)), "已达单兵种上限10")
+		_log_ai_failure("生产", String(_cap_cfg.get("name", unit_id)), "已达单兵种上限10", "produce:%d" % unit_id)
 		return false
 	var _trace_seq: int = AITraceScript.command("recruit", "produce_unit", {"unit": unit_id, "rule": trace_rule})
 	_last_produce_reject = ""
@@ -1378,11 +1378,11 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	AITraceScript.result(_trace_seq, _trace_ok, _last_produce_reject if not _trace_ok else "", {"unit": unit_id})
 	if _trace_ok:
 		var cfg := EntityDatabase.get_config(unit_id)
-		_log_ai_command("生产", String(cfg.get("name", unit_id)))
+		_log_ai_command("生产", String(cfg.get("name", unit_id)), "produce:%d" % unit_id)
 	else:
 		var cfg2 := EntityDatabase.get_config(unit_id)
 		var reason := _produce_reject_text(_last_produce_reject)
-		_log_ai_failure("生产", String(cfg2.get("name", unit_id)), reason)
+		_log_ai_failure("生产", String(cfg2.get("name", unit_id)), reason, "produce:%d" % unit_id)
 	return _trace_ok
 
 func _produce_reject_text(code: String) -> String:
@@ -1395,13 +1395,13 @@ func _produce_reject_text(code: String) -> String:
 		"": return "资源不足或条件不满足"
 	return "资源不足：" + code
 
-func _log_ai_failure(kind: String, label: String, reason: String) -> void:
+func _log_ai_failure(kind: String, label: String, reason: String, action_key: String = "") -> void:
 	if battle != null and is_instance_valid(battle) and battle.has_method("log_ai_failed_command"):
-		battle.log_ai_failed_command(my_peer_id, my_team, kind, label, reason)
+		battle.log_ai_failed_command(my_peer_id, my_team, kind, label, reason, action_key)
 
-func _log_ai_command(kind: String, label: String) -> void:
+func _log_ai_command(kind: String, label: String, action_key: String = "") -> void:
 	if battle != null and is_instance_valid(battle) and battle.has_method("log_ai_command"):
-		battle.log_ai_command(my_peer_id, my_team, kind, label)
+		battle.log_ai_command(my_peer_id, my_team, kind, label, action_key)
 
 
 # 区分"资源不够"和"资源够但被升级预算预留"：can_afford 会计入预留，这里只看裸资源。
@@ -1681,12 +1681,12 @@ func build_building(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZE
 	if ok:
 		var cfg := EntityDatabase.get_config(building_id)
 		_last_build_reject_by_id.erase(building_id)
-		_log_ai_command("建造", String(cfg.get("name", building_id)))
+		_log_ai_command("建造", String(cfg.get("name", building_id)), "build:%d" % building_id)
 	else:
 		var cfg2 := EntityDatabase.get_config(building_id)
 		var reason := _last_build_reject if _last_build_reject != "" else "资源不足/没有合法位置/没有建造者"
 		_last_build_reject_by_id[building_id] = reason
-		_log_ai_failure("建造", String(cfg2.get("name", building_id)), reason)
+		_log_ai_failure("建造", String(cfg2.get("name", building_id)), reason, "build:%d" % building_id)
 	return ok
 
 func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
@@ -1832,11 +1832,11 @@ func upgrade_building(building_id: int):
 				continue
 			if entity.perform_upgrade(battle):
 				var cfg := EntityDatabase.get_config(building_id)
-				_log_ai_command("升级", "%s Lv%d" % [String(cfg.get("name", building_id)), int(entity.upgrade_level) + 1])
+				_log_ai_command("升级", "%s Lv%d" % [String(cfg.get("name", building_id)), int(entity.upgrade_level) + 1], "upgrade:%d" % building_id)
 				return
 	# 没有可升级目标：把原因留给失败指令面板。
 	var cfg2 := EntityDatabase.get_config(building_id)
-	_log_ai_failure("升级", String(cfg2.get("name", building_id)), "资源不足或已满级")
+	_log_ai_failure("升级", String(cfg2.get("name", building_id)), "资源不足或已满级", "upgrade:%d" % building_id)
 
 # ═══ 建筑修理（AI 决策）═══
 # 只处理「自己的、非主城、受损且附近没有敌方部队」的建筑：
@@ -6335,102 +6335,42 @@ func _find_water_patrol_point(near_pos: Vector3) -> Vector3:
 # Q 指令面板的表格快照：4 个核心建筑 × 建造/升级/4 个生产位。
 # 状态来自 AI 当前真实建筑、队列、解锁与资源，不依赖日志猜测。
 func get_command_table() -> Dictionary:
+	# 全部建筑各一行；每格只读取“上一次相关指令”的记录，不推断当前状态。
+	var actions: Dictionary = {}
+	if battle != null and battle.has_method("get_ai_last_actions"):
+		actions = battle.get_ai_last_actions(my_peer_id, my_team)
 	var rows: Array = []
-	var castle = get_peer_castle(my_peer_id)
-	var castle_level: int = int(castle.upgrade_level) if castle != null else 0
-	var specs := [
-		{"id": 20, "name": "主城", "target": 1},
-		{"id": 21, "name": "兵营", "target": 3},
-		{"id": 23, "name": "船坞", "target": 2},
-		{"id": 24, "name": "攻城车间", "target": 1},
-	]
-	for spec in specs:
-		var bid: int = int(spec["id"])
-		var b: Building = null
-		var build_count: int = 0
-		var under: bool = false
-		for e in _cached_buildings():
-			if not is_instance_valid(e) or int(e.entity_id) != bid or e.health <= 0:
-				continue
-			if not entity_belongs_to_me(e):
-				continue
-			build_count += 1
-			if float(e.build_timer) > 0.0:
-				under = true
-			elif b == null:
-				b = e
-		var build_state := ""
-		if not _ai_can_build(bid):
-			build_state = "未解锁"
-		elif build_count <= 0:
-			var reason := String(_last_build_reject_by_id.get(bid, ""))
-			if reason != "":
-				build_state = reason
-			elif not _can_afford_building_raw(bid):
-				build_state = "资源不足"
-			else:
-				build_state = "未建造"
-		elif under:
-			build_state = "建造中"
-		elif build_count >= int(spec["target"]):
-			build_state = "已达上限"
-		else:
-			build_state = "已建造"
-		var up_state := "未建造"
-		if b != null:
-			if float(b.upgrade_timer) > 0.0:
-				up_state = "正在升级"
-			elif int(b.upgrade_level) >= int(b.max_upgrade_level):
-				up_state = "已满级"
-			elif castle_level < int(b.upgrade_level) + 1:
-				up_state = "主城等级不够"
-			elif not can_afford_upgrade(bid):
-				up_state = "资源不足"
-			else:
-				up_state = "可升级"
+	var max_prod: int = 1
+	var ids: Array = EntityDatabase.configs.keys()
+	ids.sort()
+	for bid in ids:
+		var cfg: Dictionary = EntityDatabase.configs[bid]
+		if int(cfg.get("type", 0)) != 1:
+			continue
 		var prods: Array = []
-		var cfg: Dictionary = EntityDatabase.get_config(bid)
 		for p in cfg.get("produces", []):
 			var uid: int = int(p.get("unit_id", -1))
 			if uid >= 0:
 				prods.append(uid)
-		var prod_states: Array = []
-		for i in range(4):
-			if i >= prods.size():
-				prod_states.append("未解锁")
-				continue
-			var uid2: int = int(prods[i])
-			var ucfg: Dictionary = EntityDatabase.get_config(uid2)
-			var uname := String(ucfg.get("name", uid2))
-			var unit_cap: int = 15 if uid2 == 10 else MAX_MILITARY_PER_TYPE
-			var queued := false
-			for bb in _cached_buildings():
-				if bb is Building and int(bb.entity_id) == bid and entity_belongs_to_me(bb):
-					for pid in bb.production_queue:
-						if int(pid) == uid2:
-							queued = true
-							break
-			if queued:
-				prod_states.append("正在生产")
-			elif count_unit(uid2) >= unit_cap:
-				prod_states.append("%s已达上限" % uname)
-			elif battle != null and battle.has_method("is_unit_unlocked") \
-					and not battle.is_unit_unlocked(uid2, my_peer_id, my_team):
-				prod_states.append("未解锁")
-			elif build_count <= 0:
-				prod_states.append("%s！未调用过相关指令" % uname)
-			elif not can_afford(uid2):
-				prod_states.append("资源不足")
-			else:
-				prod_states.append("可生产")
+		max_prod = maxi(max_prod, prods.size())
+		var prod_cells: Array = []
+		for uid2 in prods:
+			prod_cells.append(_last_action_cell(actions.get("produce:%d" % int(uid2), {})))
 		rows.append({
-			"name": String(spec["name"]),
-			"build": build_state,
-			"upgrade": up_state,
-			"produce": prod_states,
+			"name": String(cfg.get("name", bid)),
+			"build": _last_action_cell(actions.get("build:%d" % int(bid), {})),
+			"upgrade": _last_action_cell(actions.get("upgrade:%d" % int(bid), {})),
+			"produce": prod_cells,
 		})
-	return {"peer": my_peer_id, "team": my_team, "rows": rows}
+	return {"peer": my_peer_id, "team": my_team, "max_production": max_prod, "rows": rows}
 
+func _last_action_cell(rec: Dictionary) -> String:
+	if rec.is_empty():
+		return "未调用"
+	if bool(rec.get("ok", false)):
+		var t: float = float(rec.get("time", 0.0))
+		return "%02d:%02d" % [int(t) / 60, int(t) % 60]
+	return String(rec.get("reason", "失败"))
 func _ai_worker_resource_type(e) -> String:
 	var tgt = e.get("current_target")
 	if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
@@ -7140,3 +7080,4 @@ func get_situation_summary() -> Dictionary:
 	d["pipeline"] = _pipeline.debug_snapshot()
 	d["shore"] = {"blocked_moves": _land_blocked_moves, "unstick": _shore_stuck_fixes}
 	return d
+

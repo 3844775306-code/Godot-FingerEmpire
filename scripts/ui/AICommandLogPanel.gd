@@ -214,9 +214,12 @@ func refresh(force: bool = false) -> void:
 	var peer: int = int(table.get("peer", -1))
 	if _count_label != null:
 		_count_label.text = "AI" if peer < 0 else "P%d" % peer
-	var headers := ["建筑指令", "建造", "升级", "生产1", "生产2", "生产3", "生产4"]
+	var max_prod: int = maxi(1, int(table.get("max_production", 1)))
+	var headers: Array = ["建筑指令", "建造", "升级"]
+	for i in range(max_prod):
+		headers.append("生产%d" % (i + 1))
 	var grid := GridContainer.new()
-	grid.columns = 8
+	grid.columns = 3 + max_prod
 	grid.add_theme_constant_override("h_separation", 2)
 	grid.add_theme_constant_override("v_separation", 2)
 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -235,8 +238,8 @@ func refresh(force: bool = false) -> void:
 		_add_table_cell(grid, String(row.get("build", "")), false)
 		_add_table_cell(grid, String(row.get("upgrade", "")), false)
 		var prods: Array = row.get("produce", [])
-		for i in range(4):
-			_add_table_cell(grid, String(prods[i]) if i < prods.size() else "未解锁", false)
+		for i in range(max_prod):
+			_add_table_cell(grid, String(prods[i]) if i < prods.size() else "—", false)
 	await get_tree().process_frame
 	if _scroll != null:
 		_scroll.scroll_vertical = 0

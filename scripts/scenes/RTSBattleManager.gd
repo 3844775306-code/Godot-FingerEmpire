@@ -150,10 +150,32 @@ var winner_team: int = -1
 const AI_COMMAND_LOG_MAX: int = 300
 var ai_command_log: Array = []
 var ai_failed_command_log: Array = []
+# 每个 AI 每个动作（build:id/upgrade:id/produce:unit）的最近一次调用记录。
+var ai_last_actions: Dictionary = {}
 var last_ai_command_time: float = 0.0
 
-func log_ai_command(peer: int, team: int, kind: String, label: String) -> void:
+func _record_ai_last_action(peer: int, team: int, action_key: String,
+		kind: String, label: String, ok: bool, reason: String) -> void:
+	if action_key == "":
+		return
+	var key := "p:%d:%s" % [peer, action_key]
+	ai_last_actions[key] = {
+		"time": float(game_time), "peer": peer, "team": team,
+		"action": action_key, "kind": kind, "label": label,
+		"ok": ok, "reason": reason,
+	}
+
+func get_ai_last_actions(peer: int, team: int) -> Dictionary:
+	var prefix := "p:%d:" % peer
+	var out: Dictionary = {}
+	for key in ai_last_actions:
+		if String(key).begins_with(prefix):
+			out[String(key).substr(prefix.length())] = ai_last_actions[key]
+	return out
+
+func log_ai_command(peer: int, team: int, kind: String, label: String, action_key: String = "") -> void:
 	last_ai_command_time = float(game_time)
+	_record_ai_last_action(peer, team, action_key, kind, label, true, "")
 	ai_command_log.append({
 		"time": float(game_time),
 		"peer": peer,
@@ -164,7 +186,9 @@ func log_ai_command(peer: int, team: int, kind: String, label: String) -> void:
 	if ai_command_log.size() > AI_COMMAND_LOG_MAX:
 		ai_command_log.pop_front()
 
-func log_ai_failed_command(peer: int, team: int, kind: String, label: String, reason: String) -> void:
+func log_ai_failed_command(peer: int, team: int, kind: String, label: String, reason: String,
+		action_key: String = "") -> void:
+	_record_ai_last_action(peer, team, action_key, kind, label, false, reason)
 	# 同一失败 2 秒内只记一次，避免 AI 每个决策帧刷屏。
 	for i in range(ai_failed_command_log.size() - 1, -1, -1):
 		var old: Dictionary = ai_failed_command_log[i]
