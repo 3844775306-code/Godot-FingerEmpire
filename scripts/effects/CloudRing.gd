@@ -26,6 +26,16 @@ func setup(map_size: int) -> void:
 		var sea_radius: float = sea_edge + 2.0 + sea_jitter * 16.0
 		var sea_center := Vector3(sea_dir.x * sea_radius, -2.5 + sea_jitter * 3.0, sea_dir.y * sea_radius)
 		_add_cluster(transforms, sea_center, 9 + int(_rand01(i * 19 + 11) * 5.0), 1.8 + sea_jitter * 1.5)
+	# 飘在地图边缘上方的云：允许少量云团压进地图边界内侧，
+	# 从基地附近看过去才有“云从战场边缘飘过”的感觉。
+	for i in range(48):
+		var over_ang: float = TAU * float(i) / 48.0
+		var over_jitter := _rand01(i * 211 + 37)
+		var over_dir := Vector2(cos(over_ang), sin(over_ang))
+		var over_edge: float = half / maxf(maxf(absf(over_dir.x), absf(over_dir.y)), 0.001)
+		var over_radius: float = over_edge - 2.0 - over_jitter * 9.0
+		var over_center := Vector3(over_dir.x * over_radius, 8.0 + over_jitter * 6.0, over_dir.y * over_radius)
+		_add_cluster(transforms, over_center, 5 + int(_rand01(i * 23 + 13) * 4.0), 2.2 + over_jitter * 1.8)
 	# 低云：地图外侧一圈，云顶大约与地面同高，遮住地图边缘外的空背景。
 	for i in range(LOW_CLUSTERS):
 		var ang: float = TAU * float(i) / float(LOW_CLUSTERS)
