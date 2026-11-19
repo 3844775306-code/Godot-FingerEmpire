@@ -33,6 +33,9 @@ func update_ui_scale():
 
 var fast_mode: bool = false  # 快速模式：采集/科研 3 倍速，建造/升级/生产 2 倍速
 var tutorial_mode: bool = false  # 新手教程对局：主菜单启动，进局后显示动态目标提示
+# 单人征战测试模式：玩家阵营由 AI 接管，所有 AI 初始资源/上限 1,000,000。
+var test_mode_ai_takeover: bool = false
+var test_mode_rich_amount: int = 1000000
 var campaign_mode: bool = false      # 闯关模式：进局后由 CampaignDirector 接管开局生成与胜负判定
 var campaign_level_id: String = ""   # 当前关卡 id（见 scripts/data/CampaignData.gd）
 # 新兵训练营：同样由 CampaignDirector 接管单敌人关卡，但使用独立数据/进度/白名单。

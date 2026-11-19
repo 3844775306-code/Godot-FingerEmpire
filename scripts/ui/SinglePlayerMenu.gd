@@ -9,6 +9,7 @@ var diff_select: OptionButton
 var mode_select: OptionButton
 var fast_check: CheckBox
 var research_check: CheckBox
+var test_ai_check: CheckBox
 var replay_check: CheckBox
 var record_check: CheckBox
 var _map_button: Button
@@ -300,6 +301,19 @@ func _build_desktop_ui() -> void:
 	replay_check.toggled.connect(func(on): GameSettings.replay_mode = "command" if on else "snapshot"; _update_summary())
 	map_vb.add_child(replay_check)
 
+	test_ai_check = CheckBox.new()
+	test_ai_check.name = "TestModeAICheck"
+	test_ai_check.text = "测试模式：AI 接管玩家（百万资源）"
+	test_ai_check.custom_minimum_size = Vector2(0, 38)
+	test_ai_check.add_theme_font_size_override("font_size", 18)
+	test_ai_check.add_theme_color_override("font_color", UITheme.PARCHMENT)
+	test_ai_check.add_theme_color_override("font_hover_color", UITheme.GOLD)
+	test_ai_check.add_theme_color_override("icon_normal_color", UITheme.GOLD)
+	test_ai_check.tooltip_text = "玩家阵营由 AI 托管；所有 AI 初始资源与库存上限为 1,000,000。"
+	test_ai_check.button_pressed = GameSettings.test_mode_ai_takeover
+	test_ai_check.toggled.connect(func(on): GameSettings.test_mode_ai_takeover = on; _update_summary())
+	map_vb.add_child(test_ai_check)
+
 	# 右侧：摘要 + 操作
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -546,8 +560,11 @@ func _update_summary() -> void:
 	var replay := "不录像"
 	if record_check != null and record_check.button_pressed:
 		replay = "指令回放" if (replay_check != null and replay_check.button_pressed and not replay_check.disabled) else "快照录像"
-	_summary.text = "文明\n%s\n\n难度\n%s\n\n模式\n%s\n\n地形\n%s\n\n发展\n%s\n\n节奏\n%s\n\n录像\n%s" % [
-		nation_name, diff_name, mode_name, map_name, progression, pace, replay
+	var test_note := ""
+	if test_ai_check != null and test_ai_check.button_pressed:
+		test_note = "\n\n测试模式\nAI接管玩家 · 百万资源"
+	_summary.text = "文明\n%s\n\n难度\n%s\n\n模式\n%s\n\n地形\n%s\n\n发展\n%s\n\n节奏\n%s\n\n录像\n%s%s" % [
+		nation_name, diff_name, mode_name, map_name, progression, pace, replay, test_note
 	]
 
 func _start_battle() -> void:
@@ -572,6 +589,8 @@ func _start_battle() -> void:
 	GameSettings.progression_mode = GameSettings.ProgressionMode.RESEARCH if (research_check != null and research_check.button_pressed) else GameSettings.ProgressionMode.CLASSIC
 	GameSettings.replay_enabled = record_check != null and record_check.button_pressed
 	GameSettings.replay_mode = "command" if (GameSettings.replay_enabled and replay_check != null and replay_check.button_pressed and (mode_select == null or mode_select.selected == 0)) else "snapshot"
+	GameSettings.test_mode_ai_takeover = test_ai_check != null and test_ai_check.button_pressed
+	GameSettings.test_mode_rich_amount = 1000000
 	GameSettings.command_replay = false
 	GameSettings.command_replay_file = ""
 	GameSettings.deterministic_sim = false
@@ -728,6 +747,15 @@ func _build_mobile_ui() -> void:
 	replay_check.button_pressed = GameSettings.replay_enabled and GameSettings.replay_mode == "command"
 	replay_check.toggled.connect(func(on): GameSettings.replay_mode = "command" if on else "snapshot"; _update_summary())
 	vb.add_child(replay_check)
+
+	test_ai_check = CheckBox.new()
+	test_ai_check.text = "测试模式：AI接管玩家（百万资源）"
+	test_ai_check.custom_minimum_size = Vector2(0, UILayout.dp(32.0))
+	test_ai_check.add_theme_font_size_override("font_size", UILayout.font_dp(9.0))
+	test_ai_check.add_theme_color_override("font_color", UITheme.PARCHMENT)
+	test_ai_check.button_pressed = GameSettings.test_mode_ai_takeover
+	test_ai_check.toggled.connect(func(on): GameSettings.test_mode_ai_takeover = on; _update_summary())
+	vb.add_child(test_ai_check)
 
 	vb.add_child(_mobile_section("📋 出征准备"))
 	_summary = Label.new()

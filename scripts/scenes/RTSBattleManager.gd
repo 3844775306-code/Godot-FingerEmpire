@@ -237,10 +237,45 @@ var _spawn_counter: int = 0
 var sim_ready: bool = false
 
 func _mark_sim_ready() -> void:
+	if GameSettings.test_mode_ai_takeover and not is_online:
+		_apply_test_mode_ai_takeover()
 	if GameSettings.deterministic_sim:
 		SimTime.reset(Engine.get_physics_frames())
 		_sim_tick = 0
 	sim_ready = true
+
+var _test_mode_applied: bool = false
+
+func _apply_test_mode_ai_takeover() -> void:
+	if _test_mode_applied:
+		return
+	_test_mode_applied = true
+	var amount: int = maxi(100000, int(GameSettings.test_mode_rich_amount))
+	var rich := {"gold": amount, "wood": amount, "stone": amount, "food": amount, "oil": amount}
+	# 玩家阵营由 AI 接管：若已有的 AI 控制器不覆盖 player_owner，则补一个。
+	var has_player_ai: bool = false
+	for c in get_children():
+		if c is AIController and int(c.my_peer_id) == player_owner_id \
+				and int(c.my_team) == get_host_team():
+			has_player_ai = true
+			break
+	if not has_player_ai:
+		var player_ai = AIController.new()
+		player_ai.my_peer_id = player_owner_id
+		player_ai.my_team = get_host_team()
+		player_ai.nation = GameSettings.player_nation
+		player_ai.name = "AIController_TestPlayer"
+		add_child(player_ai)
+	# 玩家资源与上限；1v1 的 player_owner_id=-1 实际走 enemy_resources 取数，两套都写。
+	player_resources = rich.duplicate()
+	player_resource_limits = rich.duplicate()
+	enemy_resources = rich.duplicate()
+	enemy_resource_limits = rich.duplicate()
+	for pid in ai_players.keys():
+		ai_resources[pid] = rich.duplicate()
+		ai_limits[pid] = rich.duplicate()
+		if not ai_population.has(pid):
+			ai_population[pid] = {"current": 0, "max": 20}
 var battle_stats = null          # 战斗统计器（累计 + 实时采样）
 var _team_castle_count: Dictionary = {}   # 单机2v2: 每队存活城堡数
 var game_time: float = 0.0
