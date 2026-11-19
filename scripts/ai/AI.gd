@@ -499,31 +499,14 @@ func _field_army_target_for(u_id: int) -> int:
 # 不一定非要“溢出”：人口接近上限且资源已经超过 60% 时就应继续补房，
 # 否则会出现“人口 90/90、资源 1700/2300、军队目标掉回 7”的中期停摆。
 func _effective_house_target() -> int:
-	# 测试模式（资源上限百万）：把民居目标抬到 20，用来压测建造吞吐上限。
-	if GameSettings.test_mode_ai_takeover:
-		return maxi(target_house_count, 20)
-	var pop: Dictionary = _get_population()
-	var current: int = int(pop.get("current", 0))
-	var max_pop: int = int(pop.get("max", 0))
-	var near_cap: bool = max_pop > 0 and current >= max_pop - 2
-	if not _resource_overflow():
-		if near_cap and _resource_pressure_ratio() >= 0.60:
-			return maxi(target_house_count, HOUSE_TARGET_MAX + RESOURCE_PRESSURE_EXTRA_HOUSES)
-		return target_house_count
-	if current < max_pop - 2:
-		return target_house_count
-	return maxi(target_house_count, HOUSE_TARGET_MAX + RESOURCE_PRESSURE_EXTRA_HOUSES)
+	# 民居目标固定为 HOUSE_TARGET_MAX(8)：不再因为资源溢出/人口临近上限抬到 12/20，
+	# 把资源留给主城与军事建筑（实测抬到 12 会挤掉兵营/军事建筑的建造窗口）。
+	return HOUSE_TARGET_MAX
 
 # 兵营造满后如果资源仍然堆积，多补几个生产建筑把资源转成兵力。
 func _effective_producer_target(b_id: int) -> int:
 	var target: int = int(MILITARY_PRODUCER_TARGETS.get(b_id, 1))
-	# 测试模式：提高各类生产建筑数量，用来压测建造吞吐（常规局不受影响）。
-	if GameSettings.test_mode_ai_takeover:
-		if b_id == 21:
-			return 6
-		if b_id == 24 or b_id == 29:
-			return maxi(target, 3)
-		return target + 1
+	# 兵营固定 3 座；其余生产建筑沿用原目标（不再做测试模式放大）。
 	# 科研模式的升时代有硬性建筑要求。普通建造目标只保证“有 1 座”，
 	# 到帝国时代却需要 2 座城堡（53）；这里单独抬高目标，否则 AI 永远差建筑。
 	target = maxi(target, _research_age_required_building_target(b_id))
@@ -1354,6 +1337,10 @@ func can_afford(unit_id: int) -> bool:
 		return _can_pay_with_trebuchet_reserve(cost)
 	if unit_id != TREBUCHET_ID and _heavy_siege_tech_reserve_active():
 		return _can_pay_with_reserve(cost, _heavy_siege_tech_reserve_cost())
+	# 主城升级预留：军事单位付款后要留出主城升级钱（农民豁免，避免经济停摆）
+	if int(unit_id) != 10 and _castle_reserve_active() \
+			and not _can_pay_with_reserve(cost, _castle_reserve_cost()):
+		return false
 	return true
 
 func can_afford_building(building_id: int) -> bool:
@@ -1368,6 +1355,10 @@ func can_afford_building(building_id: int) -> bool:
 		return _can_pay_with_trebuchet_reserve(cost)
 	if _heavy_siege_tech_reserve_active():
 		return _can_pay_with_reserve(cost, _heavy_siege_tech_reserve_cost())
+	# 主城升级预留（民居豁免：民居直接决定人口，停建会卡住出兵）
+	if int(building_id) != 28 and _castle_reserve_active() \
+			and not _can_pay_with_reserve(cost, _castle_reserve_cost()):
+		return false
 	return true
 
 func can_afford_upgrade(building_id: int) -> bool:
@@ -1388,6 +1379,10 @@ func can_afford_upgrade(building_id: int) -> bool:
 					return _can_pay_with_trebuchet_reserve(cost)
 				if building_id != HEAVY_SIEGE_BUILDING_ID and building_id != 20 and _heavy_siege_tech_reserve_active():
 					return _can_pay_with_reserve(cost, _heavy_siege_tech_reserve_cost())
+				# 主城升级预留：其他建筑的升级不能把主城升级钱花掉
+				if int(building_id) != 20 and int(building_id) != 28 and _castle_reserve_active() \
+						and not _can_pay_with_reserve(cost, _castle_reserve_cost()):
+					return false
 				return true
 	return false
 
@@ -2085,6 +2080,11 @@ func _build_gate_reserve(c: Dictionary) -> String:
 		return ""
 	if _can_pay_with_reserve(c["cost"], _research_age_reserve_cost()):
 		return ""
+	# 再叠加主城升级预留：非民居建筑付款后必须仍能支付主城升级费
+	if int(c["id"]) != 28 and _castle_reserve_active() \
+			and not _can_pay_with_reserve(c["cost"], _castle_reserve_cost()):
+		_release_build_builder(c, "reserve")
+		return "资源被升级/科技预留"
 	_release_build_builder(c, "reserve")
 	return "资源被升级/科技预留"
 
@@ -2582,6 +2582,56 @@ func _research_age_reserve_cost() -> Dictionary:
 func _research_age_reserve_active() -> bool:
 	return not _research_age_reserve_cost().is_empty()
 
+# 主城升级预留：到达 2.5/5/8 分钟节奏点、主城等级还不够时，
+# 先把主城升级费"锁"起来——其他建造/生产付款后必须仍能支付这笔钱。
+var _castle_reserve_stamp: int = -1
+var _castle_reserve_value: Dictionary = {}
+
+func _castle_rush_target_level() -> int:
+	if battle == null:
+		return 0
+	var gm: float = float(battle.game_time) / 60.0
+	var thresholds: Array = [2.5, 5.0, 8.0]
+	var lv: int = 0
+	for i in range(3):
+		if gm >= float(thresholds[i]):
+			lv = i + 3
+	if lv <= 0:
+		return 0
+	var castle = get_peer_castle(my_peer_id)
+	if castle == null or not is_instance_valid(castle):
+		return 0
+	if int(castle.upgrade_level) >= lv:
+		return 0
+	return lv
+
+func _castle_reserve_cost() -> Dictionary:
+	var stamp := SimTime.frame()
+	if stamp == _castle_reserve_stamp:
+		return _castle_reserve_value
+	_castle_reserve_stamp = stamp
+	var cost: Dictionary = {}
+	if _castle_rush_target_level() > 0:
+		var castle = get_peer_castle(my_peer_id)
+		if castle != null and is_instance_valid(castle) and castle.can_upgrade():
+			var need: Dictionary = castle.get_upgrade_cost().duplicate()
+			# 只在"差一点就能攒够"时才预留：缺口 <= max(120, 35% 成本)。
+			# 否则整局都会冻结经济/军事去攒一笔攒不到的主城钱，反而更慢。
+			var res: Dictionary = _get_resources()
+			var near: bool = true
+			for k in need.keys():
+				var gap: int = int(need[k]) - int(res.get(k, 0))
+				if gap > maxi(120, int(float(need[k]) * 0.35)):
+					near = false
+					break
+			if near:
+				cost = need
+	_castle_reserve_value = cost
+	return cost
+
+func _castle_reserve_active() -> bool:
+	return not _castle_reserve_cost().is_empty()
+
 func _compute_research_age_reserve() -> Dictionary:
 	if battle == null or not battle.has_method("is_research_mode") or not battle.is_research_mode():
 		return {}
@@ -2748,7 +2798,7 @@ func _state_development(_delta):
 	# Castle rush: 3min→lv3, 6min→lv4, 10min→lv5
 	var _gm = battle.game_time / 60.0
 	for _ci in range(3):
-		if not _castle_rush_done[_ci] and _gm >= [3, 6, 10][_ci]:
+		if not _castle_rush_done[_ci] and _gm >= [2.5, 5.0, 8.0][_ci]:
 			var _castle = get_peer_castle(my_peer_id)
 			var _target_lv = _ci + 3
 			if _castle and _castle.upgrade_level < _target_lv and can_afford_upgrade(20):
@@ -3174,6 +3224,10 @@ func _decide_stage_5() -> void:
 	_ensure_outpost_kit()
 	_stat_tick()
 	_tick_placement_cache()
+
+# 兵营目标数量：固定 3 座（用户设定）。
+func target_barracks_count() -> int:
+	return 3
 
 # 开局 15 秒后仍无兵营时，不允许主城升级抢走木材/石料。
 func _early_barracks_needed() -> bool:
@@ -6681,7 +6735,7 @@ func _ensure_house_quota() -> void:
 # 六 AI 混战时经常只有 0~1 座兵营：普通建造循环被升级/资源储备打断后，
 # 人口一满就再也补不上生产建筑。这里每轮决策兜底保证至少 2 座兵营。
 func _ensure_military_producer_quota() -> void:
-	if battle == null or count_building(21) >= 2:
+	if battle == null or count_building(21) >= target_barracks_count():
 		return
 	# 第一座兵营不能被升级/科技预留挡住：只要裸资源够就建。
 	if count_building(21) <= 0:
