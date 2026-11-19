@@ -1885,7 +1885,7 @@ func _build_parallel_limit() -> int:
 	# 固定 5 会把农民摊薄，工地开了却没人施工（实测停工时长 268~281 秒）。
 	var workers: int = int(count_unit(10))
 	# 农民 23 人时允许 7 个工地（实测"在建上限"517 次是第一瓶颈）。
-	var base: int = clampi(int(workers / 3), 3, 7)
+	var base: int = clampi(int(workers / 3), 3, 5)
 	if not _rich_throughput():
 		return base
 	# 资源富余（或测试模式资源拉满）时把工地铺开：上限随农民数增长，
@@ -4006,7 +4006,7 @@ var _last_build_center: Dictionary = {}
 # 避免"每下一次单都完整扫描一遍"把帧耗顶到 700~1600ms。
 var _placement_cache: Dictionary = {}
 var _placement_cache_at: Dictionary = {}
-const PLACEMENT_CACHE_TTL: float = 3.0
+const PLACEMENT_CACHE_TTL: float = 2.0
 var _cache_queue: Array = []
 var _next_cache_tick_at: float = -99.0
 const CACHE_FILL_PER_TICK: int = 3
@@ -4045,7 +4045,7 @@ func _tick_placement_cache() -> void:
 			center = castle.global_position if castle != null and is_instance_valid(castle) else Vector3.ZERO
 		if center == Vector3.ZERO:
 			continue
-		var got: Array = _scan_collect(center, bid, radius, gap, half, _cached_buildings(), _cached_armies(), 10)
+		var got: Array = _scan_collect(center, bid, radius, gap, half, _cached_buildings(), _cached_armies(), 6)
 		if got.size() > 0:
 			_placement_cache[bid] = got
 			_placement_cache_at[bid] = now

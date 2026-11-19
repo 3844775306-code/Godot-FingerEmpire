@@ -229,7 +229,7 @@ func _recover_stationary_workers(workers: Array) -> void:
 func _trim_excess_builders(workers: Array) -> void:
 	var early_boom: bool = _ctx != null and float(_ctx.game_time()) < 480.0
 	# 与 acquire_builder 的 40% 上限保持一致，否则刚借出去的建造农民会被这里立刻收回。
-	var cap: int = clampi(int(ceil(float(workers.size()) * 0.4)), 3, 12 if early_boom else 10)
+	var cap: int = clampi(int(ceil(float(workers.size()) * 0.4)), 3, 10 if early_boom else 8)
 	var building_workers: Array = []
 	for w in workers:
 		if not is_instance_valid(w) or w.health <= 0:
@@ -270,7 +270,7 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 	# 实测出现 255 次"想救停工工地但拿不到农民"。最少 3 人、最多 8 人（前期）。
 	# 建造者上限 = 40%（约等于 15 采集 : 10 建造 的 3:2 比例），硬顶 10，
 	# 保证 5~6 个工地同时在建时每个工地都有农民。
-	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.4)), 3, 12 if early_boom else 10)
+	var builder_cap: int = clampi(int(ceil(float(_workers.size()) * 0.4)), 3, 10 if early_boom else 8)
 	# 资源富余时把更多农民转成建造者：钱花不出去时，采集的边际收益是 0，
 	# 把一半农民压到工地才能把资源换成建筑（硬顶 12，保留一半采集）。
 	if _ctx != null and _ctx.rich_throughput():
