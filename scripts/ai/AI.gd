@@ -260,6 +260,7 @@ const DECIDE_STAGE_NAMES: Array = [
 var _last_produce_reject: String = ""
 var _last_build_reject: String = ""
 var _last_build_reject_by_id: Dictionary = {}
+var _build_position_fail_until: Dictionary = {}
 var _situation_checks: int = 0
 var _situation_mismatch_total: int = 0
 # 防御建筑驻军：AI 会把部分闲置士兵/农民送进箭塔、炮塔和城堡，
@@ -1703,6 +1704,7 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 	if GameSettings.campaign_mode and my_peer_id == -1 \
 			and building_id != 8 and building_id != 27 and building_id != WALL_CANNON_ID \
 			and _campaign_ai_building_count() >= CAMPAIGN_AI_BUILDING_CAP:
+		_last_build_reject = "战役建筑数量已达上限"
 		return false
 	# 已经规划好一座桥时，先给桥留住木材：农民修桥需要 50 木，
 	# 如果 AI 同时把木材花在仓库/民房上，桥会永远差最后几块木头。
@@ -1712,6 +1714,7 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 			var own_wood: int = int(_get_resources().get("wood", 0))
 			var want_wood: int = int(cfg.get("cost", {}).get("wood", 0))
 			if own_wood - want_wood < bridge_wood:
+				_last_build_reject = "木材被桥预留"
 				return false
 	# 城墙允许建三层圈（WALL_BUILD_CAP_AI 面），民居最多 HOUSE_TARGET_MAX 座，
 	# 墙顶炮台最多 WALL_COUNT_MAX 座；其余建筑上限 10
@@ -1726,6 +1729,7 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 	# 否则会出现“被打→建筑没了→永远不敢造→人口/产能彻底停摆”的死循环。
 	if _enemy_army_within(pos):
 		if building_id not in [21, 28] or not _base_under_attack():
+			_last_build_reject = "建造点附近有敌军"
 			return false
 	# Non-shipyard buildings: must be within AI vision range
 	if building_id == 7:
@@ -1746,6 +1750,7 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 			# AI 已经规划好的经济桥：允许直接开工第一段，
 			# 后续桥段仍靠“紧邻已有桥”规则延伸。
 			if _water_crossing == null or not _water_crossing.is_planned_bridge_position(bridge_world_pos):
+				_last_build_reject = "桥建造点不在视野/规划内"
 				return false
 	elif building_id != 23:
 		var world_pos = Vector3(pos.x, 0, pos.z)
@@ -1756,6 +1761,7 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 					visible = true
 					break
 		if not visible:
+			_last_build_reject = "建造点不在视野内"
 			return false  # cannot build outside vision
 	if not _can_place_ai_building(building_id, pos):
 		_last_build_reject = "没有合法建造位置"
@@ -3165,7 +3171,7 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 	var radius = cfg.get("body_radius", 1.0)
 	# 3v3/经典大陆的基地更拥挤：原来只搜到 20 米，且每个距离只试 8 个角度，
 	# 常常找不到空位就放弃，导致民居/兵营长期只有 1~4 座。向外扩到 38 米并增加采样。
-	for dist in [3, 5, 8, 12, 16, 20, 26, 32, 38]:
+	for dist in [3, 5, 8, 12, 16, 20, 26, 32, 38, 46]:
 		for _try in range(12):
 			var test = near_pos + Vector3(cos(SimRandom.randf_range(0, TAU))*dist, 0, sin(SimRandom.randf_range(0, TAU))*dist)
 			var overlap = false
@@ -3181,13 +3187,13 @@ func find_valid_build_position(near_pos: Vector3, building_id: int) -> Vector3:
 				if not (entity is Building or entity is WorldResource) or entity.health <= 0: continue
 				if test.distance_to(entity.global_position) < (radius + entity.body_radius + 2.0):
 					overlap = true; break
-			if not overlap and _is_valid_build_ground(test):
+			if not overlap and _is_valid_build_ground(test) and _can_place_ai_building(building_id, test):
 				return test
 	# 兜底也要走地形校验；找不到就返回 ZERO 让调用方跳过，绝不能盲目偏移硬塞
 	for dist in [20, 26, 32, 38]:
 		for _fb in range(12):
 			var fp = near_pos + Vector3(cos(SimRandom.randf_range(0, TAU))*dist, 0, sin(SimRandom.randf_range(0, TAU))*dist)
-			if _is_valid_build_ground(fp): return fp
+			if _is_valid_build_ground(fp) and _can_place_ai_building(building_id, fp): return fp
 	return Vector3.ZERO
 
 # 基地被压制时，优先把民居/兵营补在敌军来的反方向，而不是继续围着主城
@@ -3228,10 +3234,21 @@ func _find_build_position_near_own(building_id: int) -> Vector3:
 	var castle = get_peer_castle(my_peer_id)
 	if castle == null:
 		return Vector3.ZERO
+	if battle != null and float(_build_position_fail_until.get(building_id, 0.0)) > float(battle.game_time):
+		return Vector3.ZERO
 	if building_id in [21, 28] and _base_under_attack():
 		var rebuild_pos: Vector3 = _find_rebuild_position(building_id)
 		if rebuild_pos != Vector3.ZERO:
 			return rebuild_pos
+	# 船坞有水域/岸边特殊要求，不能套普通陆地随机选址。
+	if building_id == 23:
+		if cached_shipyard_pos == Vector3.ZERO:
+			_cache_shipyard_location()
+		if cached_shipyard_pos != Vector3.ZERO and _can_place_ai_building(23, cached_shipyard_pos):
+			return cached_shipyard_pos
+		var sy_pos: Vector3 = _find_shipyard_pos_near_oil()
+		if sy_pos != Vector3.ZERO and _can_place_ai_building(23, sy_pos):
+			return sy_pos
 	var pos: Vector3 = find_valid_build_position(castle.global_position, building_id)
 	if pos != Vector3.ZERO:
 		return pos
@@ -3250,7 +3267,14 @@ func _find_build_position_near_own(building_id: int) -> Vector3:
 		pos = find_valid_build_position(b.global_position, building_id)
 		if pos != Vector3.ZERO:
 			return pos
+	_log_no_build_position(building_id)
 	return Vector3.ZERO
+
+func _log_no_build_position(building_id: int) -> void:
+	_last_build_reject_by_id[building_id] = "没有合法位置（拥挤/地形限制）"
+	_build_position_fail_until[building_id] = float(battle.game_time) + 2.0 if battle != null else 0.0
+	var cfg := EntityDatabase.get_config(building_id)
+	_log_ai_failure("建造", String(cfg.get("name", building_id)), "没有合法位置（拥挤/地形限制）", "build:%d" % building_id)
 
 func _get_build_position(b_id: int) -> Vector3:
 	return _find_build_position_near_own(b_id)
@@ -7080,3 +7104,4 @@ func get_situation_summary() -> Dictionary:
 	d["pipeline"] = _pipeline.debug_snapshot()
 	d["shore"] = {"blocked_moves": _land_blocked_moves, "unstick": _shore_stuck_fixes}
 	return d
+
