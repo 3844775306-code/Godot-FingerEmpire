@@ -1,0 +1,32 @@
+{
+  "config": {
+    "difficulty": "NORMAL",
+    "fast_mode": true,
+    "immortal": true,
+    "minutes": 5.0,
+    "mode": "1v1",
+    "progression": "classic",
+    "sample": 60.0,
+    "seeds": [
+      777
+    ],
+    "time_scale": 16.0
+  },
+  "generated_at": "2026-11-19T11:35:31",
+  "seeds": [
+    {
+      "ai_count": 1,
+      "end_reason": "time",
+      "engage_pct": 12.9533678756477,
+      "frame_p95_ms_max": 518.963,
+      "front_pct": 18.6528497409326,
+      "idle_pct": 75.1295336787565,
+      "land_avg": 9.2,
+      "last_t": 300.936776,
+      "push_pct": 5.69948186528497,
+      "samples": 5,
+      "seed": 777,
+      "workers_avg": 15.0
+    }
+  ]
+}

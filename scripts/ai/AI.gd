@@ -118,6 +118,16 @@ var _elapsed_since_round: float = 0.0
 var _ai_res_snapshot: Dictionary = {}
 var _ai_res_income: Dictionary = {}
 var _ai_income_rate: Dictionary = {"gold":0,"wood":0,"stone":0,"food":0,"oil":0}
+# 经济指标：农民数 >15 后才开始计时，避免开局抢农民/建造阶段污染样本。
+var _econ_metric_started: bool = false
+var _econ_metric_last_t: float = -1.0
+var _econ_metric_active_sec: float = 0.0
+var _econ_metric_tension_sec: float = 0.0
+var _econ_metric_spent_start: float = 0.0
+var _econ_metric_gathered_start: float = 0.0
+var _econ_metric_overflow_start: int = 0
+var _econ_metric_timer: float = 0.0
+var _econ_metric_cache: Dictionary = {}
 var _territory_timer: float = 120.0
 var _hunt_target = null
 var _hunt_target_id: int = -1
@@ -246,6 +256,7 @@ const DECIDE_STAGE_NAMES: Array = [
 ]
 # A0 收尾：上一次生产被拒的具体原因（no_cost/locked/cap/no_merchant/no_queue），供追踪与调试面板读取。
 var _last_produce_reject: String = ""
+var _last_build_reject: String = ""
 var _situation_checks: int = 0
 var _situation_mismatch_total: int = 0
 # 防御建筑驻军：AI 会把部分闲置士兵/农民送进箭塔、炮塔和城堡，
@@ -682,6 +693,11 @@ func _deduct_resources(cost: Dictionary) -> bool:
 		if res[k] < cost[k]: return false
 	for k in cost:
 		res[k] -= cost[k]
+	if battle.battle_stats != null:
+		var spent: float = 0.0
+		for k in cost:
+			spent += float(cost[k])
+		battle.battle_stats.record_spent(my_peer_id, my_team, spent)
 	return true
 
 func entity_belongs_to_me(entity: GameEntity) -> bool:
@@ -1351,6 +1367,7 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	var _cap_cfg: Dictionary = EntityDatabase.get_config(unit_id)
 	if int(_cap_cfg.get("target_type", 0)) > 0 and count_unit(unit_id) >= MAX_MILITARY_PER_TYPE:
 		_last_produce_reject = "type_cap"
+		_log_ai_failure("生产", String(_cap_cfg.get("name", unit_id)), "已达单兵种上限10")
 		return false
 	var _trace_seq: int = AITraceScript.command("recruit", "produce_unit", {"unit": unit_id, "rule": trace_rule})
 	_last_produce_reject = ""
@@ -1359,7 +1376,25 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	if _trace_ok:
 		var cfg := EntityDatabase.get_config(unit_id)
 		_log_ai_command("生产", String(cfg.get("name", unit_id)))
+	else:
+		var cfg2 := EntityDatabase.get_config(unit_id)
+		var reason := _produce_reject_text(_last_produce_reject)
+		_log_ai_failure("生产", String(cfg2.get("name", unit_id)), reason)
 	return _trace_ok
+
+func _produce_reject_text(code: String) -> String:
+	match code:
+		"type_cap": return "已达单兵种上限10"
+		"locked": return "兵种/建筑未解锁"
+		"no_food": return "食物不足"
+		"population": return "人口已满"
+		"no_queue": return "没有可用生产队列"
+		"": return "资源不足或条件不满足"
+	return "资源不足：" + code
+
+func _log_ai_failure(kind: String, label: String, reason: String) -> void:
+	if battle != null and is_instance_valid(battle) and battle.has_method("log_ai_failed_command"):
+		battle.log_ai_failed_command(my_peer_id, my_team, kind, label, reason)
 
 func _log_ai_command(kind: String, label: String) -> void:
 	if battle != null and is_instance_valid(battle) and battle.has_method("log_ai_command"):
@@ -1638,10 +1673,15 @@ func _ladder_support_count(pos: Vector3, radius: float) -> int:
 	return count
 
 func build_building(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
+	_last_build_reject = ""
 	var ok: bool = _build_building_impl(building_id, pos, facing)
 	if ok:
 		var cfg := EntityDatabase.get_config(building_id)
 		_log_ai_command("建造", String(cfg.get("name", building_id)))
+	else:
+		var cfg2 := EntityDatabase.get_config(building_id)
+		_log_ai_failure("建造", String(cfg2.get("name", building_id)),
+			_last_build_reject if _last_build_reject != "" else "资源不足/没有合法位置/没有建造者")
 	return ok
 
 func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vector3.ZERO) -> bool:
@@ -1651,7 +1691,9 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 	var cfg = EntityDatabase.get_config(building_id)
 	if not cfg: return false
 	# Check castle level requirement (matches RTSBattleManager.is_building_unlocked)
-	if not _ai_can_build(building_id): return false
+	if not _ai_can_build(building_id):
+		_last_build_reject = "建筑未解锁"
+		return false
 	# 战役敌方 AI 的总建筑软上限，避免铺满地图后堵住寻路。
 	if GameSettings.campaign_mode and my_peer_id == -1 \
 			and building_id != 8 and building_id != 27 and building_id != WALL_CANNON_ID \
@@ -1671,7 +1713,9 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 	var _cap = WALL_BUILD_CAP_AI if building_id == 27 else (_effective_house_target() if building_id == 28 else 10)
 	if building_id == WALL_CANNON_ID:
 		_cap = WALL_COUNT_MAX
-	if count_building(building_id) >= _cap: return false
+	if count_building(building_id) >= _cap:
+		_last_build_reject = "建筑数量已达上限"
+		return false
 	# 周围 10 单位内不能有敌方作战军队；否则直接放弃本次建造，不扣资源。
 	# 但民居/兵营被拆且基地正在挨打时，必须允许在城堡背侧紧急重建，
 	# 否则会出现“被打→建筑没了→永远不敢造→人口/产能彻底停摆”的死循环。
@@ -1709,6 +1753,7 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 		if not visible:
 			return false  # cannot build outside vision
 	if not _can_place_ai_building(building_id, pos):
+		_last_build_reject = "没有合法建造位置"
 		return false
 	# 建造必须有农民到场：先找一个能派过去的农民，找不到就不扣资源、不拍地基
 	var builder = null
@@ -1723,6 +1768,7 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 		if _worker_director != null and not _worker_director.is_processing_build_request():
 			_worker_director.request_build(building_id, pos, facing,
 					building_id in [21, 28] or _base_under_attack(), "build")
+		_last_build_reject = "没有可用建造农民"
 		return false
 	# 农民脚下到建造点没有陆路（被水隔开）时，不要先拍一个永远修不完的地基：
 	# 让渡水模块从农民所在岸边规划短桥，桥修通后 AI 的下一次建造会自然成功。
@@ -1738,10 +1784,12 @@ func _build_building_impl(building_id: int, pos: Vector3, facing: Vector3 = Vect
 			and not _can_pay_with_reserve(cost, _research_age_reserve_cost()):
 		if _worker_director != null:
 			_worker_director.release_builder(builder, "reserve")
+		_last_build_reject = "资源被升级/科技预留"
 		return false
 	if not _deduct_resources(cost):
 		if _worker_director != null:
 			_worker_director.release_builder(builder, "cost")
+		_last_build_reject = "资源不足"
 		return false
 	cfg["owner_peer_id"] = my_peer_id
 	# 队伍判定：在线走 player_info；本地乱斗/多人各 AI 有唯一 team(my_team)，
@@ -1781,6 +1829,9 @@ func upgrade_building(building_id: int):
 				var cfg := EntityDatabase.get_config(building_id)
 				_log_ai_command("升级", "%s Lv%d" % [String(cfg.get("name", building_id)), int(entity.upgrade_level) + 1])
 				return
+	# 没有可升级目标：把原因留给失败指令面板。
+	var cfg2 := EntityDatabase.get_config(building_id)
+	_log_ai_failure("升级", String(cfg2.get("name", building_id)), "资源不足或已满级")
 
 # ═══ 建筑修理（AI 决策）═══
 # 只处理「自己的、非主城、受损且附近没有敌方部队」的建筑：
@@ -2041,6 +2092,7 @@ func _ai_simulation_tick(delta):
 		return
 	# P3.0：真实轮间时间累积（两种时钟模式都累加，切换开关时无需改这里）。
 	_elapsed_since_round += delta
+	_update_economy_metrics(delta)
 	# P3.3（重做第一步）：时钟按帧推进，due() 才能拿到帧级精度；
 	# 之前只在决策轮 step 0 推进一次，短周期计时器会被压成"每轮一触发"。
 	if _ai_clock != null:
@@ -2398,6 +2450,63 @@ var _land_blocked_moves: int = 0
 
 func _game_now() -> float:
 	return SimTime.now_ms() / 1000.0
+
+func _econ_owner_totals() -> Dictionary:
+	if battle == null or battle.battle_stats == null:
+		return {}
+	if battle.battle_stats.has_method("get_owner_totals"):
+		return battle.battle_stats.get_owner_totals(my_peer_id, my_team)
+	return {}
+
+# 每 1 秒更新一次经济指标；阈值按农民达到 15 人后开始计时。
+func _update_economy_metrics(delta: float) -> void:
+	_econ_metric_timer -= delta
+	if _econ_metric_timer > 0.0 or battle == null:
+		return
+	_econ_metric_timer = 1.0
+	if count_unit(10) < 15:
+		return
+	var gt: float = float(battle.game_time)
+	var totals: Dictionary = _econ_owner_totals()
+	if not _econ_metric_started:
+		_econ_metric_started = true
+		_econ_metric_last_t = gt
+		_econ_metric_active_sec = 0.0
+		_econ_metric_tension_sec = 0.0
+		_econ_metric_spent_start = float(totals.get("spent", 0.0))
+		_econ_metric_gathered_start = float(totals.get("gathered", 0.0))
+		_econ_metric_overflow_start = int(battle.get_resource_overflow_for(my_peer_id, my_team)) \
+				if battle.has_method("get_resource_overflow_for") else 0
+		return
+	var dt: float = maxf(0.0, gt - _econ_metric_last_t)
+	_econ_metric_last_t = gt
+	_econ_metric_active_sec += dt
+	var tens: bool = false
+	for rk in ["gold", "wood", "stone", "food"]:
+		if _resource_ratio(rk) < 0.10:
+			tens = true
+			break
+	if tens:
+		_econ_metric_tension_sec += dt
+	var spent_now: float = float(totals.get("spent", 0.0))
+	var gathered_now: float = float(totals.get("gathered", 0.0))
+	var overflow_now: int = int(battle.get_resource_overflow_for(my_peer_id, my_team)) \
+			if battle.has_method("get_resource_overflow_for") else 0
+	var active: float = maxf(_econ_metric_active_sec, 0.001)
+	_econ_metric_cache = {
+		"workers": count_unit(10),
+		"active_sec": _econ_metric_active_sec,
+		"tension_sec": _econ_metric_tension_sec,
+		"tension_rate": _econ_metric_tension_sec / active,
+		"overflow": overflow_now - _econ_metric_overflow_start,
+		"spent": spent_now - _econ_metric_spent_start,
+		"conversion_rate": (spent_now - _econ_metric_spent_start) / active,
+		"gathered": gathered_now - _econ_metric_gathered_start,
+		"gather_rate": (gathered_now - _econ_metric_gathered_start) / active,
+	}
+
+func get_economy_metrics() -> Dictionary:
+	return _econ_metric_cache.duplicate()
 
 func _land_reachable(from_pos: Vector3, to_pos: Vector3) -> bool:
 	if _water_crossing == null or _context == null:
@@ -6265,6 +6374,11 @@ func update_debug_label():
 		int(gather_counts_by_res.get("stone", 0)), int(gather_counts_by_res.get("food", 0)),
 		int(gather_counts_by_res.get("oil", 0))]
 	_eco_rtl.text = worker_summary + "\n" + ("[color=#a39a8e](无经济单位)[/color]" if eco_lines.is_empty() else " ".join(eco_lines))
+	var em: Dictionary = get_economy_metrics()
+	if not em.is_empty():
+		_eco_rtl.text += "\n[color=#8fc4e8]📊 溢出%d ｜ 紧张%.0f%% ｜ 转化%.2f/s ｜ 采集%.2f/s[/color]" % [
+			int(em.get("overflow", 0)), float(em.get("tension_rate", 0.0)) * 100.0,
+			float(em.get("conversion_rate", 0.0)), float(em.get("gather_rate", 0.0))]
 	if _eco_title: _eco_title.text = "[color=#7cc4ff]▸ 💰 经济 %d[/color]" % eco_total
 
 	var mil_units = [[11,"步"],[12,"弓"],[13,"战船"],[15,"骑"],[16,"炮"],[17,"投石"],[18,"攻城"],[19,"侦察"],

@@ -237,6 +237,7 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 	var best = null
 	var best_priority: int = 99
 	var best_dist: float = INF
+	var best_score: float = INF
 	var max_dist_sq: float = max_dist * max_dist
 	for uid in _workers:
 		if _builder_reservations.has(uid):
@@ -267,10 +268,19 @@ func acquire_builder(pos: Vector3, critical: bool = false, max_dist: float = 60.
 		var d: float = w.global_position.distance_squared_to(pos)
 		if d > max_dist_sq:
 			continue
-		if priority < best_priority or (priority == best_priority and d < best_dist):
+		# 抽正在采集的农民时，优先抽自“库存充足”的资源，别把低库存资源的
+		# 最后几个采集者抽走；紧张度是 1 - 资源比例，按优先级分组内比较。
+		var tension: float = 0.0
+		if priority > 0:
+			var rk: String = _worker_gather_type(w)
+			if rk != "":
+				tension = clampf(1.0 - float(_ctx.resource_ratio(rk)), 0.0, 1.0)
+		var score: float = float(priority) * 1000.0 + sqrt(d) * 0.01 + tension * 4.0
+		if best == null or score < best_score:
 			best = w
 			best_priority = priority
 			best_dist = d
+			best_score = score
 	if best == null:
 		return null
 	# 关键建造可以打断“正在采集”的农民；普通建造只拿空闲/未锁定目标的农民。
@@ -817,6 +827,20 @@ func worker_claims() -> Dictionary:
 			continue
 		out[int(uid)] = role
 	return out
+
+func _worker_gather_type(w) -> String:
+	var tgt = w.get("current_target")
+	if tgt != null and is_instance_valid(tgt) and tgt is WorldResource:
+		return String(tgt.resource_type)
+	var cargo = w.get("cargo")
+	if cargo is Dictionary:
+		for rk in ["gold", "wood", "stone", "food", "oil"]:
+			if int(cargo.get(rk, 0)) > 0:
+				return rk
+	var last = w.get("last_resource_target")
+	if last != null and is_instance_valid(last) and last is WorldResource:
+		return String(last.resource_type)
+	return ""
 
 func _gather_target_counts() -> Dictionary:
 	var counts: Dictionary = {"gold": 0, "wood": 0, "stone": 0, "food": 0}

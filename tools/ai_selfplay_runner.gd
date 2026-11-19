@@ -260,7 +260,8 @@ func _peer_row(ai) -> Dictionary:
 		"wg": 0, "wwo": 0, "ws": 0, "wf": 0, "hunters": 0,
 		"idle_workers": 0, "role_gather": 0, "role_builder": 0, "role_hunt": 0, "role_hauler": 0,
 		"reb_count": 0, "reb_moved": 0, "qg": 0, "qwo": 0, "qs": 0, "qf": 0,
-		"cg": 0, "cwo": 0, "cs": 0, "cf": 0}
+		"cg": 0, "cwo": 0, "cs": 0, "cf": 0,
+		"econ_overflow": 0, "econ_tension": 0.0, "econ_conv": 0.0, "econ_gather": 0.0}
 	row["land"] = int(ai.count_land_army()) if ai.has_method("count_land_army") else -1
 	row["field"] = int(ai.count_field_military(key)) if ai.has_method("count_field_military") else -1
 	row["workers"] = -1
@@ -288,6 +289,12 @@ func _peer_row(ai) -> Dictionary:
 		row["qs"] = int(q.get("stone", 0)); row["qf"] = int(q.get("food", 0))
 		row["cg"] = int(cur.get("gold", 0)); row["cwo"] = int(cur.get("wood", 0))
 		row["cs"] = int(cur.get("stone", 0)); row["cf"] = int(cur.get("food", 0))
+	if ai.has_method("get_economy_metrics"):
+		var em: Dictionary = ai.get_economy_metrics()
+		row["econ_overflow"] = int(em.get("overflow", 0))
+		row["econ_tension"] = float(em.get("tension_rate", 0.0))
+		row["econ_conv"] = float(em.get("conversion_rate", 0.0))
+		row["econ_gather"] = float(em.get("gather_rate", 0.0))
 	if _battle != null and _battle.get("entities") != null:
 		for e in _battle.entities.get_children():
 			if not (e is Army) or e.health <= 0 or int(e.entity_id) != 10:
@@ -382,7 +389,7 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 		f.close()
 	var p: FileAccess = FileAccess.open(peers_path, FileAccess.WRITE)
 	if p != null:
-		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf")
+		p.store_line("seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather")
 		for r in rows:
 			for pr in r["peers"]:
 				var vals: Array = [
@@ -399,7 +406,7 @@ func _write_seed_csv(seed_id: int, rows: Array) -> String:
 					int(pr["role_gather"]), int(pr["role_builder"]), int(pr["role_hunt"]),
 					int(pr["role_hauler"]), int(pr["reb_count"]), int(pr["reb_moved"]),
 					int(pr["qg"]), int(pr["qwo"]), int(pr["qs"]), int(pr["qf"]),
-					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]),
+					int(pr["cg"]), int(pr["cwo"]), int(pr["cs"]), int(pr["cf"]), int(pr["econ_overflow"]), "%.3f" % float(pr["econ_tension"]), "%.3f" % float(pr["econ_conv"]), "%.3f" % float(pr["econ_gather"]),
 				]
 				var parts := PackedStringArray()
 				for v in vals:
@@ -459,5 +466,6 @@ func _write_summary() -> void:
 	}
 	f.store_string(JSON.stringify(data, "  "))
 	f.close()
+
 
 

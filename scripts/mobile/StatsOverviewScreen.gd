@@ -290,6 +290,7 @@ func _ai_report(ai: Node, bm: Node) -> Dictionary:
 		"buildings": detail["buildings"],
 		"under_construction": detail["under_construction"],
 		"workers": detail["workers"],
+		"economy": ai.get_economy_metrics() if ai.has_method("get_economy_metrics") else {},
 		"stats": _final_stats(bm, peer, team),
 	}
 
@@ -434,6 +435,15 @@ func _make_card(r: Dictionary) -> PanelContainer:
 	worker_line.add_theme_color_override("font_color", Color(0.62, 0.88, 0.65))
 	worker_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(worker_line)
+	var em: Dictionary = r.get("economy", {})
+	if not em.is_empty():
+		var econ_line := Label.new()
+		econ_line.text = "📊 溢出%d ｜ 紧张%.0f%% ｜ 转化%.2f/s ｜ 采集%.2f/s" % [
+			int(em.get("overflow", 0)), float(em.get("tension_rate", 0.0)) * 100.0,
+			float(em.get("conversion_rate", 0.0)), float(em.get("gather_rate", 0.0))]
+		econ_line.add_theme_font_size_override("font_size", UILayout.font_dp(9.0))
+		econ_line.add_theme_color_override("font_color", Color(0.55, 0.76, 0.92))
+		vb.add_child(econ_line)
 
 	# 明细：经济 / 军队 / 建筑
 	var units: Dictionary = r.get("units", {})

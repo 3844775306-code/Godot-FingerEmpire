@@ -36,6 +36,8 @@ var player_resources: Dictionary = {"gold": 100, "wood": 100, "stone": 100 ,"foo
 var enemy_resources: Dictionary = {"gold": 100, "wood": 100, "stone": 100, "food": 100, "oil": 0}
 var player_resource_limits: Dictionary = {"gold": 500, "wood": 500, "stone": 500, "food": 500, "oil": 0}
 var enemy_resource_limits: Dictionary = {"gold": 500, "wood": 500, "stone": 500, "food": 500, "oil": 0}
+# 累计溢出量：资源到顶后继续交付被截断的部分，按 owner/队伍汇总。
+var resource_overflow_total: Dictionary = {}
 var is_online: bool = false
 var team_building_levels: Dictionary = {}  # team -> {building_id: level}
 var build_touch_active: bool = false   # 是否正在拖拽建造
@@ -147,8 +149,11 @@ var winner_team: int = -1
 # AI 指令记录（Q 面板）：只记录已成功下发的生产/建造/升级。
 const AI_COMMAND_LOG_MAX: int = 300
 var ai_command_log: Array = []
+var ai_failed_command_log: Array = []
+var last_ai_command_time: float = 0.0
 
 func log_ai_command(peer: int, team: int, kind: String, label: String) -> void:
+	last_ai_command_time = float(game_time)
 	ai_command_log.append({
 		"time": float(game_time),
 		"peer": peer,
@@ -159,8 +164,30 @@ func log_ai_command(peer: int, team: int, kind: String, label: String) -> void:
 	if ai_command_log.size() > AI_COMMAND_LOG_MAX:
 		ai_command_log.pop_front()
 
+func log_ai_failed_command(peer: int, team: int, kind: String, label: String, reason: String) -> void:
+	# 同一失败 2 秒内只记一次，避免 AI 每个决策帧刷屏。
+	for i in range(ai_failed_command_log.size() - 1, -1, -1):
+		var old: Dictionary = ai_failed_command_log[i]
+		if float(game_time) - float(old.get("time", -99.0)) > 2.0:
+			break
+		if int(old.get("peer", 0)) == peer and String(old.get("kind", "")) == kind \
+				and String(old.get("label", "")) == label and String(old.get("reason", "")) == reason:
+			return
+	ai_failed_command_log.append({
+		"time": float(game_time), "peer": peer, "team": team,
+		"kind": kind, "label": label, "reason": reason,
+	})
+	while ai_failed_command_log.size() > 120:
+		ai_failed_command_log.pop_front()
+
 func get_ai_command_log() -> Array:
 	return ai_command_log.duplicate()
+
+func get_ai_failed_commands() -> Array:
+	return ai_failed_command_log.duplicate()
+
+func get_last_ai_command_time() -> float:
+	return last_ai_command_time
 # 录像采集器：对局中按固定频率记录实体快照，结束时自动写入 user://replays
 var replay_recorder = null
 var command_recorder = null
@@ -2602,7 +2629,27 @@ func can_train_for(owner_id: int) -> bool:
 func add_resource_for(owner_id: int, type: String, amount: int):
 	var res = get_resources_for(owner_id)
 	if res.has(type):
-		res[type] = min(res[type] + amount, get_limits_for(owner_id).get(type, 99999))
+		var before: int = int(res[type])
+		var lim: int = int(get_limits_for(owner_id).get(type, 99999))
+		res[type] = min(before + amount, lim)
+		var lost: int = maxi(0, before + amount - int(res[type]))
+		if lost > 0:
+			_record_resource_overflow(owner_id, -1, type, lost)
+
+func _record_resource_overflow(owner: int, team: int, type: String, amount: int) -> void:
+	var key := ("o:%d" % owner) if owner != -1 else ("t:%d" % team)
+	if not resource_overflow_total.has(key):
+		resource_overflow_total[key] = {}
+	var d: Dictionary = resource_overflow_total[key]
+	d[type] = int(d.get(type, 0)) + amount
+	d["__total"] = int(d.get("__total", 0)) + amount
+	resource_overflow_total[key] = d
+	resource_overflow_total["all"] = int(resource_overflow_total.get("all", 0)) + amount
+
+func get_resource_overflow_for(owner: int, team: int) -> int:
+	var key := ("o:%d" % owner) if owner != -1 else ("t:%d" % team)
+	return int((resource_overflow_total.get(key, {}) as Dictionary).get("__total", 0)) \
+			if resource_overflow_total.has(key) else 0
 
 # 扣除资源（商人和建筑使用）
 func deduct_player_resources(owner_id: int, cost: Dictionary) -> bool:
@@ -4005,7 +4052,11 @@ func add_resource(type: String, amount: int, team: int):
 	var res = get_team_resources(team)
 	var lim = get_team_resource_limits(team)
 	if res.has(type):
-		res[type] = min(res[type] + amount, lim[type])
+		var before: int = int(res[type])
+		res[type] = min(before + amount, int(lim[type]))
+		var lost: int = maxi(0, before + amount - int(res[type]))
+		if lost > 0:
+			_record_resource_overflow(-1, team, type, lost)
 
 func deliver_resources(cargo: Dictionary, team: int):
 	var mult = 1.0

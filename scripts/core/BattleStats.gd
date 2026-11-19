@@ -144,6 +144,11 @@ func _record(owner: int, team: int, field: String, amount: float) -> void:
 func record_spent(owner: int, team: int, amount: float) -> void:
 	_record(owner, team, "spent", amount)
 
+# 只读汇总：AI 经济指标需要按 owner 读取累计采集/消费。
+func get_owner_totals(owner: int, team: int) -> Dictionary:
+	var key := _owner_key(owner, team)
+	return (_totals.get(key, {}) as Dictionary).duplicate()
+
 func record_damage_taken(owner: int, team: int, amount: float) -> void:
 	_record(owner, team, "damage_taken", amount)
 
