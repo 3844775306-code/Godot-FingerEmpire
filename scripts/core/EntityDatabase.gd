@@ -554,7 +554,9 @@ func _init_data():
 			"cost": {"wood": 200, "stone": 150, "gold": 100},
 			"max_health": 800, "melee_armor": 7, "shield_armor": 7, "body_radius": 1.0,
 			"produces": [
-				{"unit_id": 55, "cooldown": 8.0, "queue_limit": 5}
+				{"unit_id": 55, "cooldown": 8.0, "queue_limit": 5, "unlock_level": 1},
+				{"unit_id": 56, "cooldown": 10.0, "queue_limit": 3, "unlock_level": 2},
+				{"unit_id": 57, "cooldown": 12.0, "queue_limit": 2, "unlock_level": 3}
 			],
 			"upgrades": [
 				{ "level": 2, "cost": {"gold": 200, "wood": 100}, "health_bonus": 100, "unlocks_unit": 56 },

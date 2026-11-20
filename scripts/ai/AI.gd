@@ -4387,13 +4387,34 @@ const MONK_ID: int = 55
 const MONK_TARGET: int = 4
 
 func _try_produce_monk() -> bool:
-	if count_building(54) <= 0 or not _can_produce_unit(MONK_ID):
+	# 修道院单位：僧侣(55) → 长老(56, 修道院2级) → 宗师(57, 修道院3级)
+	if count_building(54) <= 0:
 		return false
-	if count_unit(MONK_ID) >= MONK_TARGET:
+	var plan: Array = [[MONK_ID, 4], [56, 2], [57, 1]]
+	for item in plan:
+		var uid: int = int(item[0])
+		var target: int = int(item[1])
+		if not _can_produce_unit(uid) or count_unit(uid) >= target:
+			continue
+		if not _can_train_unit_with_queue() or not can_afford(uid):
+			continue
+		return produce_unit(uid, "military.monk")
+	return false
+
+# 采集船（14）：船坞 1 级即可造，是 AI 唯一的油来源。没有它 36/37/38 永远产不出。
+const OIL_SHIP_ID: int = 14
+const OIL_SHIP_TARGET: int = 2
+
+func _try_produce_oil_ship() -> bool:
+	if battle != null and float(battle.game_time) < 120.0:
 		return false
-	if not _can_train_unit_with_queue() or not can_afford(MONK_ID):
+	if count_building(23) <= 0 or not _can_produce_unit(OIL_SHIP_ID):
 		return false
-	return produce_unit(MONK_ID, "military.monk")
+	if count_unit(OIL_SHIP_ID) >= OIL_SHIP_TARGET:
+		return false
+	if not _can_train_unit_with_queue() or not can_afford(OIL_SHIP_ID):
+		return false
+	return produce_unit(OIL_SHIP_ID, "economy.oil_ship")
 
 var stat_pm_calls: int = 0
 var stat_pm_attempts: int = 0
@@ -6875,7 +6896,10 @@ func _process_line_military():
 	if _try_produce_scout():
 		stat_pm_attempts += 1
 		return
-	# 修道院造好后补僧侣（法师，算军事单位）。
+	# 先补采集船（油），再补修道院单位。
+	if _try_produce_oil_ship():
+		stat_pm_attempts += 1
+		return
 	if _try_produce_monk():
 		stat_pm_attempts += 1
 		return
