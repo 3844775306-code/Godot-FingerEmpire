@@ -1474,6 +1474,27 @@ func _build_backoff_seconds(reason: String) -> float:
 		return 0.5
 	return 1.0
 
+# 区分"真没钱(no_afford)"与"被预留锁住(reserved)"：后者账上其实有钱，
+# 只是主城护栏/军事预算/科技预留要求留着，用于统计时不能混为一谈。
+func _wanted_afford_reason(building_id: int) -> String:
+	var cfg = EntityDatabase.get_config(int(building_id))
+	if cfg.is_empty():
+		return "no_afford"
+	var cost: Dictionary = cfg.get("cost", {})
+	var res: Dictionary = _get_resources()
+	for k in cost.keys():
+		if int(res.get(k, 0)) < int(cost[k]):
+			return "no_afford"
+	if _castle_guard_blocks(cost, int(building_id)):
+		return "reserved"
+	if _military_budget_blocks(cost, int(building_id)):
+		return "reserved"
+	if _castle_reserve_active() and not _can_pay_with_reserve(cost, _castle_reserve_cost()):
+		return "reserved"
+	if _research_age_reserve_active() and not _can_pay_with_reserve(cost, _research_age_reserve_cost()):
+		return "reserved"
+	return "reserved"
+
 func _wanted_skip(building_id: int, reason: String) -> void:
 	var key: int = int(building_id)
 	if not stat_wanted_skip.has(key):
@@ -2594,6 +2615,7 @@ func _ai_simulation_tick(delta):
 	_elapsed_since_round += delta
 	_update_economy_metrics(delta)
 	_tick_production(delta)
+	_tick_military_upgrade(delta)
 	# P3.3（重做第一步）：时钟按帧推进，due() 才能拿到帧级精度；
 	# 之前只在决策轮 step 0 推进一次，短周期计时器会被压成"每轮一触发"。
 	if _ai_clock != null:
@@ -4320,6 +4342,58 @@ func _tick_production(delta: float) -> void:
 		return
 	_production_pump_timer = 1.0
 	_process_line_military()
+
+# 军事建筑升级独立节拍：资源充足时每 1 秒检查一次，把"有钱但没人升"的
+# 兵营/攻城车间/重装厂/书院/修道院按优先级升上去（不再等低频决策轮）。
+var _military_upgrade_timer: float = 0.0
+const MILITARY_UPGRADE_TARGETS: Dictionary = {29: 4, 21: 3, 24: 3, 54: 2, 42: 2}
+
+func _tick_military_upgrade(delta: float) -> void:
+	if battle == null:
+		return
+	_military_upgrade_timer -= delta
+	if _military_upgrade_timer > 0.0:
+		return
+	_military_upgrade_timer = 1.0
+	if not (_rich_throughput() or _resources_plentiful()):
+		return
+	for bid in [29, 21, 24, 54, 42]:
+		var target: int = int(MILITARY_UPGRADE_TARGETS.get(int(bid), 0))
+		if target <= 0 or count_building(int(bid)) <= 0:
+			continue
+		var ent = null
+		for e in battle.entities.get_children():
+			if e is Building and is_instance_valid(e) and e.health > 0 \
+					and int(e.entity_id) == int(bid) and entity_belongs_to_me(e):
+				if ent == null or int(e.upgrade_level) < int(ent.upgrade_level):
+					ent = e
+		if ent == null or int(ent.upgrade_level) >= target:
+			continue
+		if not can_afford_upgrade(int(bid)):
+			continue
+		if upgrade_building(int(bid)):
+			return
+
+# 资源是否"足够多"：四资源总和超过 1200 视为充足（10 分钟常态在 4000+）。
+func _resources_plentiful() -> bool:
+	var res: Dictionary = _get_resources()
+	var total: int = 0
+	for k in ["gold", "wood", "stone", "food"]:
+		total += int(res.get(k, 0))
+	return total >= 1200
+
+# 僧侣（55）：修道院产出，算军事单位；AI 之前从不排产。
+const MONK_ID: int = 55
+const MONK_TARGET: int = 4
+
+func _try_produce_monk() -> bool:
+	if count_building(54) <= 0 or not _can_produce_unit(MONK_ID):
+		return false
+	if count_unit(MONK_ID) >= MONK_TARGET:
+		return false
+	if not _can_train_unit_with_queue() or not can_afford(MONK_ID):
+		return false
+	return produce_unit(MONK_ID, "military.monk")
 
 var stat_pm_calls: int = 0
 var stat_pm_attempts: int = 0
@@ -6268,7 +6342,7 @@ func _process_line_1():
 				_wanted_skip(b_id, "at_target")
 				break
 			if not can_afford_building(b_id):
-				_wanted_skip(b_id, "no_afford")
+				_wanted_skip(b_id, _wanted_afford_reason(b_id))
 				break
 			var bpos = _get_build_position(b_id)
 			if bpos == Vector3.ZERO:
@@ -6799,6 +6873,10 @@ func _process_line_military():
 			return
 	# 主城升到 2 级后补 1 个侦察兵探图；死亡后按冷却补回。
 	if _try_produce_scout():
+		stat_pm_attempts += 1
+		return
+	# 修道院造好后补僧侣（法师，算军事单位）。
+	if _try_produce_monk():
 		stat_pm_attempts += 1
 		return
 	var priority = get_counter_priority()
