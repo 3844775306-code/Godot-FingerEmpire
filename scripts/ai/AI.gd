@@ -798,8 +798,12 @@ func _board_refresh() -> void:
 	var worker_target: int = 25
 	var worker_now: int = count_unit(10)
 	if worker_now < worker_target and _can_produce_unit(10):
-		var wdeficit: float = float(worker_target - worker_now) / float(worker_target)
-		var wweight: float = 90.0 + 30.0 * clampf(wdeficit, 0.0, 1.0)
+		# 分两段：采集严重不足（<15）才高优先 110；15~25 段降为 70，
+		# 避免农民任务长期挤占造兵名额（实测陆军被挤到 12.4）。
+		var wweight: float = 70.0
+		if worker_now < 15:
+			var wdeficit: float = float(15 - worker_now) / 15.0
+			wweight = 110.0 + 20.0 * clampf(wdeficit, 0.0, 1.0)
 		var wcfg: Dictionary = EntityDatabase.get_config(10)
 		_board.add("train", 10, wcfg.get("cost", {}), wweight, 1.0)
 	# 1) 建造
@@ -835,6 +839,14 @@ func _board_refresh() -> void:
 	if army_now < army_target:
 		var deficit: float = float(army_target - army_now) / maxf(float(army_target), 1.0)
 		var train_weight: float = 85.0 + 45.0 * clampf(deficit, 0.0, 1.0)
+		# 缺口 >40% 时造兵压过农民（110~130），保证 5/分钟曲线
+		if deficit > 0.4:
+			train_weight = maxf(train_weight, 140.0)
+		# 人口空余 >10 时再提权，避免"人口空着但兵不补"
+		var _pop: Dictionary = _get_population()
+		var _free: int = int(_pop.get("max", 0)) - int(_pop.get("current", 0))
+		if _free > 10:
+			train_weight += 20.0
 		for uid in get_counter_priority():
 			if int(uid) in SUPPORT_UNIT_IDS or int(uid) in [5, 6, 10]:
 				continue
