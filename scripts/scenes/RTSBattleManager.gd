@@ -2899,19 +2899,29 @@ func recount_current_population():
 	var counts := {}
 	var team_blue := 0
 	var team_red := 0
+	# 1v1 是纯队伍制，但玩家自建建筑/生产单位历史上 owner_peer_id 可能写成 1，
+	# 而初始主城/农民是 -1。若先按 owner 分流，owner=1 的单位只会进入 counts[1]，
+	# 永远不会写回 player_pop，表现为玩家人口少算。纯队伍制必须先按 team 聚合。
+	var pure_team_mode: bool = ai_players.is_empty() or player_owner_id == -1
 	for e in _all_entities:
 		if not is_instance_valid(e) or e.health <= 0:
 			continue
 		if not _occupies_population(e):
 			continue
 		var pop_cost: int = maxi(1, int(e.population_cost))
+		if pure_team_mode:
+			if e.team == get_host_team():
+				team_blue += pop_cost
+			elif e.team == get_enemy_team():
+				team_red += pop_cost
+			continue
 		if e.owner_peer_id != -1:
 			counts[e.owner_peer_id] = counts.get(e.owner_peer_id, 0) + pop_cost
 		elif e.team == get_host_team():
 			team_blue += pop_cost
 		elif e.team == get_enemy_team():
 			team_red += pop_cost
-	if ai_players.is_empty():
+	if pure_team_mode:
 		# 纯队伍制（离线 1v1）：玩家/敌方各维护一份
 		player_pop = team_blue
 		enemy_pop = team_red
