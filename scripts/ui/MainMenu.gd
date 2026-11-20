@@ -1010,9 +1010,9 @@ func _make_tile_button(icon_text: String, title_text: String, sub_text: String, 
 
 	var primary := kind == "primary"
 	var big_tile := min_size.y >= 200.0
-	var icon_color := UITheme.GOLD.lightened(0.24) if primary else UITheme.SAPPHIRE.lightened(0.28)
-	var title_color := UITheme.GOLD.lightened(0.18) if primary else UITheme.PARCHMENT
-	var sub_color := Color(UITheme.PARCHMENT, 0.62)
+	var icon_color := Color(0.24, 0.13, 0.02) if primary else UITheme.SAPPHIRE.lightened(0.28)
+	var title_color := Color(0.18, 0.09, 0.01) if primary else UITheme.PARCHMENT
+	var sub_color := Color(0.34, 0.21, 0.05, 0.92) if primary else Color(UITheme.PARCHMENT, 0.62)
 
 	var icon = Label.new()
 	icon.text = icon_text
@@ -1116,6 +1116,9 @@ func _make_menu_button(text: String, pos: Vector2, kind: String) -> Button:
 
 # 给主菜单按钮加厚：金属描边、内高光、底部暗边、金色投影与按压反馈。
 func _premiumize_button(btn: Button, kind: String) -> void:
+	if kind == "primary":
+		_apply_royal_gold_skin(btn)
+		return
 	_apply_crystal_skin(btn, kind)
 	return
 	var accent := UITheme.GOLD
@@ -1187,6 +1190,142 @@ func _premiumize_button(btn: Button, kind: String) -> void:
 		rim.modulate = Color.WHITE
 		btn.modulate = Color.WHITE
 	)
+
+# 皇室战争式金色主按钮：多层层叠的金色面、内框、顶部高光、底部暗边、
+# 四角铆钉和斜向流光。用在主菜单的主要 CTA 上。
+func _apply_royal_gold_skin(btn: Button) -> void:
+	var gold := Color(0.93, 0.70, 0.26)
+	var hover := Color(1.0, 0.83, 0.38)
+	var pressed := Color(0.76, 0.51, 0.16)
+	for state in ["normal", "hover", "pressed"]:
+		var s := StyleBoxFlat.new()
+		s.bg_color = gold if state == "normal" else (hover if state == "hover" else pressed)
+		s.set_corner_radius_all(16)
+		s.set_border_width_all(2)
+		s.border_width_top = 4
+		s.border_color = Color(1.0, 0.93, 0.64, 0.96)
+		s.shadow_color = Color(0.18, 0.09, 0.02, 0.55 if state != "pressed" else 0.25)
+		s.shadow_size = 12 if state != "pressed" else 4
+		s.shadow_offset = Vector2(0, 7 if state != "pressed" else 2)
+		s.content_margin_top = 10
+		s.content_margin_bottom = 12
+		btn.add_theme_stylebox_override(state, s)
+	btn.add_theme_stylebox_override("disabled", btn.get_theme_stylebox("normal"))
+	btn.add_theme_constant_override("outline_size", 2)
+	btn.add_theme_color_override("font_outline_color", Color(0.33, 0.19, 0.03, 0.92))
+	btn.add_theme_color_override("font_color", Color(0.20, 0.11, 0.02))
+	btn.add_theme_color_override("font_hover_color", Color(0.16, 0.08, 0.01))
+	btn.add_theme_color_override("font_pressed_color", Color(0.30, 0.18, 0.04))
+	btn.add_theme_color_override("font_disabled_color", Color(0.38, 0.31, 0.20))
+	btn.clip_contents = true
+
+	var inner := Panel.new()
+	inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	inner.offset_left = 5
+	inner.offset_top = 5
+	inner.offset_right = -5
+	inner.offset_bottom = -5
+	var inner_style := StyleBoxFlat.new()
+	inner_style.bg_color = Color(0, 0, 0, 0)
+	inner_style.border_color = Color(1.0, 0.94, 0.70, 0.52)
+	inner_style.set_border_width_all(1)
+	inner_style.set_corner_radius_all(12)
+	inner.add_theme_stylebox_override("panel", inner_style)
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(inner)
+
+	var top_line := ColorRect.new()
+	top_line.color = Color(1.0, 0.95, 0.72, 0.95)
+	top_line.anchor_right = 1.0
+	top_line.offset_left = 16
+	top_line.offset_top = 4
+	top_line.offset_right = -16
+	top_line.offset_bottom = 6
+	top_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(top_line)
+
+	var gloss := ColorRect.new()
+	gloss.color = Color(1, 1, 1, 0.18)
+	gloss.anchor_right = 1.0
+	gloss.anchor_bottom = 0.42
+	gloss.offset_left = 8
+	gloss.offset_top = 6
+	gloss.offset_right = -8
+	gloss.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(gloss)
+
+	var shade := ColorRect.new()
+	shade.color = Color(0.24, 0.12, 0.02, 0.20)
+	shade.anchor_top = 0.76
+	shade.anchor_right = 1.0
+	shade.anchor_bottom = 1.0
+	shade.offset_left = 8
+	shade.offset_right = -8
+	shade.offset_bottom = -6
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(shade)
+
+	for corner in [Vector2(9, 7), Vector2(-9, 7), Vector2(9, -7), Vector2(-9, -7)]:
+		var rivet := Label.new()
+		rivet.text = "◆"
+		rivet.add_theme_font_size_override("font_size", 12)
+		rivet.add_theme_color_override("font_color", Color(0.48, 0.29, 0.07, 0.85))
+		if corner.x > 0:
+			rivet.offset_left = 10
+		else:
+			rivet.anchor_left = 1.0
+			rivet.anchor_right = 1.0
+			rivet.offset_left = -22
+		if corner.y > 0:
+			rivet.offset_top = 7
+		else:
+			rivet.anchor_top = 1.0
+			rivet.anchor_bottom = 1.0
+			rivet.offset_top = -24
+		rivet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(rivet)
+
+	_add_royal_shine(btn)
+	btn.button_down.connect(func(): btn.modulate = Color(0.90, 0.84, 0.72))
+	btn.button_up.connect(func(): btn.modulate = Color.WHITE)
+
+func _add_royal_shine(btn: Button) -> void:
+	var clip := Control.new()
+	clip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	clip.clip_contents = true
+	clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_child(clip)
+	var shine := TextureRect.new()
+	shine.texture = _royal_shine_texture()
+	shine.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shine.stretch_mode = TextureRect.STRETCH_SCALE
+	shine.size = Vector2(130, 320)
+	shine.rotation = deg_to_rad(-22.0)
+	shine.position = Vector2(-240, -60)
+	shine.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clip.add_child(shine)
+	var tw := btn.create_tween()
+	tw.set_loops()
+	tw.tween_callback(func(): shine.position = Vector2(-260, -60))
+	tw.tween_interval(2.4)
+	tw.tween_property(shine, "position", Vector2(1000, -60), 0.85).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+
+static func _royal_shine_texture() -> Texture2D:
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.45, 0.55, 1.0])
+	grad.colors = PackedColorArray([
+		Color(1, 1, 1, 0.0),
+		Color(1, 1, 1, 0.0),
+		Color(1, 1, 1, 0.30),
+		Color(1, 1, 1, 0.0),
+	])
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.width = 128
+	tex.height = 256
+	tex.fill_from = Vector2(0.0, 0.0)
+	tex.fill_to = Vector2(1.0, 0.0)
+	return tex
 
 # 主菜单专属按钮皮肤：深色水晶底 + 金属双框 + 顶部高光 + 四角铆钉。
 # 取代原先大面积金色/蓝色平涂，让文字对比和层级更清楚。
@@ -1877,6 +2016,7 @@ func _mobile_style_button(btn: Button, kind: String, font_size: int) -> void:
 	match kind:
 		"primary":
 			UITheme.apply_primary_button(btn, font_size)
+			_apply_royal_gold_skin(btn)
 		"danger":
 			UITheme.apply_danger_button(btn, font_size)
 		"book":
@@ -2025,4 +2165,3 @@ func _mobile_volume_row(label_text: String, value: float, setter: Callable, slid
 		setter.call(v / 100.0)
 	)
 	return row
-

@@ -227,21 +227,26 @@ const GOLD_TEXT := Color(0.35, 0.25, 0.08)   # 金色按钮上的深色文字
 ## 金色主按钮四态样式
 static func primary_button_styles(font_size: int = FONT_LG) -> Dictionary:
 	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(GOLD)
-	normal.set_corner_radius_all(RADIUS_MD)
+	normal.bg_color = Color(0.90, 0.67, 0.24)
+	normal.set_corner_radius_all(RADIUS_LG)
 	normal.set_border_width_all(BORDER_MED)
-	normal.border_color = GOLD.lightened(0.35)
-	normal.shadow_size = 4
-	normal.shadow_color = Color(0, 0, 0, 0.5)
-	normal.shadow_offset = Vector2(2, 2)
+	normal.border_width_top = BORDER_THICK
+	normal.border_color = Color(1.0, 0.92, 0.62, 0.96)
+	normal.shadow_size = 7
+	normal.shadow_color = Color(0.16, 0.08, 0.02, 0.55)
+	normal.shadow_offset = Vector2(0, 4)
 
 	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = GOLD.lightened(0.15)
-	hover.border_color = Color.WHITE
+	hover.bg_color = Color(1.0, 0.80, 0.35)
+	hover.border_color = Color(1.0, 0.97, 0.82, 1.0)
+	hover.shadow_size = 9
 
 	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = GOLD.darkened(0.18)
-	pressed.border_color = GOLD.darkened(0.1)
+	pressed.bg_color = Color(0.73, 0.49, 0.15)
+	pressed.border_color = Color(0.92, 0.72, 0.32, 1.0)
+	pressed.shadow_size = 3
+	pressed.shadow_offset = Vector2(0, 1)
+	pressed.content_margin_top = 2
 
 	var disabled := normal.duplicate() as StyleBoxFlat
 	disabled.bg_color = Color(STONE, 0.30)
