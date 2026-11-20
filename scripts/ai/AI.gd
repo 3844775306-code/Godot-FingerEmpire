@@ -1250,7 +1250,11 @@ func _can_pay_with_trebuchet_reserve(cost: Dictionary) -> bool:
 func _can_pay_with_reserve(cost: Dictionary, reserve_cost: Dictionary) -> bool:
 	var res = _get_resources()
 	for k in cost:
-		if int(res.get(k, 0)) - int(cost[k]) < int(reserve_cost.get(k, 0)):
+		var need: int = int(reserve_cost.get(k, 0))
+		# 泄压时预留降到 30%，避免"资源过半但加预留就付不起"把泄压卡死。
+		if _relief_in_progress:
+			need = int(float(need) * 0.3)
+		if int(res.get(k, 0)) - int(cost[k]) < need:
 			return false
 	return true
 
@@ -1413,8 +1417,14 @@ const MAX_MILITARY_PER_TYPE: int = 10
 
 # 单兵种实际上限：常规 10；测试模式（资源上限百万）放宽到 20，
 # 否则 4 个兵种最多 40 人，"资源无限也爆不出兵"。
+var _relief_in_progress: bool = false
+
 func _unit_type_cap() -> int:
-	return 20 if GameSettings.test_mode_ai_takeover else MAX_MILITARY_PER_TYPE
+	var base: int = 20 if GameSettings.test_mode_ai_takeover else MAX_MILITARY_PER_TYPE
+	# 泄压期间单兵种上限 ×2：否则中后期每种兵都顶到 10，泄压造兵永远 type_cap。
+	if _relief_in_progress:
+		base *= 2
+	return base
 
 func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	stat_produce_calls += 1
@@ -2793,6 +2803,8 @@ func _castle_rush_target_level() -> int:
 	return lv
 
 func _castle_reserve_cost() -> Dictionary:
+	if _relief_in_progress:
+		return {}
 	var stamp := SimTime.frame()
 	if stamp == _castle_reserve_stamp:
 		return _castle_reserve_value
@@ -2837,6 +2849,8 @@ func _castle_stone_guard() -> int:
 const CASTLE_STONE_PRIORITY_SECONDS: float = 150.0
 
 func _castle_guard_blocks(cost: Dictionary, building_id: int) -> bool:
+	if _relief_in_progress:
+		return false
 	if int(building_id) in [20, 28]:
 		return false
 	if battle != null and float(battle.game_time) < CASTLE_STONE_PRIORITY_SECONDS \
@@ -4290,6 +4304,9 @@ func _military_budget_cost() -> Dictionary:
 	return cfg.get("cost", {})
 
 func _military_budget_blocks(cost: Dictionary, building_id: int) -> bool:
+	# 泄压模式下不锁军事预算：否则"资源过半却付不起"会成为泄压的主阻塞。
+	if _relief_in_progress:
+		return false
 	if _military_target_id < 0:
 		return false
 	if int(building_id) in [20, 28, 22, 21, int(_military_target_id)]:
@@ -6704,7 +6721,8 @@ func _relief_build_once() -> bool:
 	var last: String = "build_none"
 	for bid in RELIEF_BUILD_ORDER:
 		var target: int = _effective_producer_target(int(bid))
-		if count_building(int(bid)) >= target:
+		# 泄压允许超额 1 座：建筑到目标后仍留一个出口，否则这一步永远空转。
+		if count_building(int(bid)) >= target + 1:
 			last = "build_at_target"
 			continue
 		if not _ai_can_build(int(bid)):
@@ -6768,6 +6786,9 @@ func _relief_train_once() -> bool:
 			continue
 		if not _can_produce_unit(int(u_id)):
 			continue
+		# 跳过已经到上限的兵种：不再做无意义的 type_cap 尝试
+		if count_unit(int(u_id)) >= _unit_type_cap():
+			continue
 		cands.append([count_unit(int(u_id)), int(u_id)])
 	cands.sort_custom(func(x, y): return int(x[0]) < int(y[0]))
 	var last: String = "train_none"
@@ -6797,6 +6818,7 @@ func _tick_pressure_relief(delta: float) -> void:
 	if not _relief_active():
 		return
 	stat_relief_ticks += 1
+	_relief_in_progress = true
 	var successes: int = 0
 	var attempts: int = 0
 	while successes < RELIEF_SUCCESS_TARGET and attempts < RELIEF_MAX_ATTEMPTS:
@@ -6821,6 +6843,7 @@ func _tick_pressure_relief(delta: float) -> void:
 		stat_relief_fail[r2] = int(stat_relief_fail.get(r2, 0)) + 1
 		stat_relief_fail[r3] = int(stat_relief_fail.get(r3, 0)) + 1
 		break
+	_relief_in_progress = false
 	stat_relief_cmds += successes
 	if successes >= RELIEF_SUCCESS_TARGET:
 		stat_relief_full += 1
