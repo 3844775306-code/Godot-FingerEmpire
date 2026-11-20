@@ -1548,6 +1548,25 @@ func _log_ai_command(kind: String, label: String, action_key: String = "") -> vo
 
 
 # 区分"资源不够"和"资源够但被升级预算预留"：can_afford 会计入预留，这里只看裸资源。
+# 付不起的具体来源：no_cost=真穷；其余=被某一层预留锁住（age/trebuchet/heavy_siege/castle/military）。
+func _afford_block_detail(cost: Dictionary, building_id: int) -> String:
+	var res: Dictionary = _get_resources()
+	for k in cost.keys():
+		if int(res.get(k, 0)) < int(cost[k]):
+			return "no_cost"
+	if _research_age_reserve_active() and not _can_pay_with_reserve(cost, _research_age_reserve_cost()):
+		return "age"
+	if _trebuchet_reserve_active() and not _can_pay_with_trebuchet_reserve(cost):
+		return "trebuchet"
+	if _heavy_siege_tech_reserve_active() and not _can_pay_with_reserve(cost, _heavy_siege_tech_reserve_cost()):
+		return "heavy_siege"
+	if int(building_id) != 20 and int(building_id) != 28 \
+			and _castle_reserve_active() and not _can_pay_with_reserve(cost, _castle_reserve_cost()):
+		return "castle"
+	if _military_budget_blocks(cost, building_id):
+		return "military"
+	return "reserved_other"
+
 func _can_afford_any(unit_id: int) -> bool:
 	var cfg = EntityDatabase.get_config(unit_id)
 	if not cfg:
@@ -6759,23 +6778,16 @@ func _relief_upgrade_once() -> bool:
 		if best == null:
 			continue
 		# 同类型已在升级（全局同类只允许一个工程）时，换下一组
-		if not can_afford_upgrade(int(best.entity_id)):
-			continue
 		var cost: Dictionary = best.get_upgrade_cost()
+		if not can_afford_upgrade(int(best.entity_id)):
+			_relief_reason = "upgrade_" + _afford_block_detail(cost, int(best.entity_id))
+			continue
 		if best.perform_upgrade(battle):
 			_record_spend("upgrade:%d" % int(best.entity_id), cost)
 			return true
-	# 汇总：哪一组有可升级目标、但被"同类在升级/资源不足"挡住
-	for grp in RELIEF_UPGRADE_GROUPS:
-		for e in _cached_buildings():
-			if e is Building and is_instance_valid(e) and e.health > 0 \
-					and entity_belongs_to_me(e) and int(e.entity_id) in grp and e.can_upgrade():
-				if not can_afford_upgrade(int(e.entity_id)):
-					_relief_reason = "upgrade_unaffordable"
-				else:
-					_relief_reason = "upgrade_fail"
-				return false
-	_relief_reason = "upgrade_none"
+	# 保留循环里记录的具体原因（upgrade_no_cost / upgrade_age / ...）；没有则回退为通用原因
+	if _relief_reason == "":
+		_relief_reason = "upgrade_none"
 	return false
 
 # ③ 生产军队：数量越少的兵种优先级越高
@@ -6797,7 +6809,8 @@ func _relief_train_once() -> bool:
 			last = "train_pop_full"
 			continue
 		if not can_afford(int(c[1])):
-			last = "train_unaffordable"
+			var _ucfg: Dictionary = EntityDatabase.get_config(int(c[1]))
+			last = "train_" + _afford_block_detail(_ucfg.get("cost", {}), -1)
 			continue
 		if produce_unit(int(c[1]), "military.pressure_relief"):
 			return true

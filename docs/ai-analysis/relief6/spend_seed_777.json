@@ -1,0 +1,487 @@
+{
+  "peers": [
+    {
+      "castle_lv": 2,
+      "peer": 1000,
+      "resources": {
+        "food": 8,
+        "gold": 1358,
+        "oil": 0,
+        "stone": 28,
+        "wood": 522
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 200,
+          "wood": 400
+        },
+        "build:22": {
+          "stone": 150,
+          "wood": 150
+        },
+        "build:23": {
+          "gold": 80,
+          "wood": 150
+        },
+        "build:28": {
+          "wood": 240
+        },
+        "train:10": {
+          "food": 1550
+        },
+        "train:11": {
+          "food": 980,
+          "gold": 420
+        },
+        "train:12": {
+          "food": 330,
+          "wood": 440
+        },
+        "train:14": {
+          "gold": 40,
+          "wood": 100
+        },
+        "train:19": {
+          "food": 50
+        },
+        "upgrade:20": {
+          "stone": 100,
+          "wood": 100
+        },
+        "upgrade:21": {
+          "stone": 160,
+          "wood": 200
+        },
+        "upgrade:27": {
+          "stone": 100
+        }
+      },
+      "t": 600.684597333334
+    },
+    {
+      "castle_lv": 2,
+      "peer": 1001,
+      "resources": {
+        "food": 296,
+        "gold": 128,
+        "oil": 0,
+        "stone": 263,
+        "wood": 683
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 300,
+          "wood": 600
+        },
+        "build:22": {
+          "stone": 75,
+          "wood": 75
+        },
+        "build:25": {
+          "stone": 50,
+          "wood": 80
+        },
+        "build:28": {
+          "wood": 240
+        },
+        "train:10": {
+          "food": 1150
+        },
+        "train:11": {
+          "food": 1120,
+          "gold": 480
+        },
+        "train:12": {
+          "food": 480,
+          "wood": 640
+        },
+        "train:19": {
+          "food": 50
+        },
+        "upgrade:20": {
+          "stone": 100,
+          "wood": 100
+        },
+        "upgrade:21": {
+          "stone": 160,
+          "wood": 200
+        }
+      },
+      "t": 600.684597333334
+    },
+    {
+      "castle_lv": 5,
+      "peer": 2000,
+      "resources": {
+        "food": 1414,
+        "gold": 1728,
+        "oil": 0,
+        "stone": 54,
+        "wood": 632
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 300,
+          "wood": 600
+        },
+        "build:22": {
+          "stone": 300,
+          "wood": 300
+        },
+        "build:24": {
+          "gold": 240,
+          "stone": 240,
+          "wood": 480
+        },
+        "build:25": {
+          "stone": 100,
+          "wood": 160
+        },
+        "build:26": {
+          "gold": 80,
+          "stone": 100
+        },
+        "build:27": {
+          "stone": 120
+        },
+        "build:28": {
+          "wood": 240
+        },
+        "build:29": {
+          "gold": 300,
+          "stone": 600,
+          "wood": 450
+        },
+        "build:42": {
+          "gold": 200,
+          "stone": 300,
+          "wood": 400
+        },
+        "build:52": {
+          "gold": 100,
+          "stone": 200,
+          "wood": 300
+        },
+        "build:54": {
+          "gold": 200,
+          "stone": 300,
+          "wood": 400
+        },
+        "build:64": {
+          "stone": 180,
+          "wood": 150
+        },
+        "build:7": {
+          "wood": 150
+        },
+        "train:10": {
+          "food": 1100
+        },
+        "train:11": {
+          "food": 1050,
+          "gold": 450
+        },
+        "train:12": {
+          "food": 600,
+          "wood": 800
+        },
+        "train:15": {
+          "food": 900,
+          "gold": 500
+        },
+        "train:16": {
+          "gold": 540,
+          "stone": 270,
+          "wood": 720
+        },
+        "train:17": {
+          "gold": 640,
+          "stone": 400,
+          "wood": 800
+        },
+        "train:18": {
+          "gold": 240,
+          "stone": 160,
+          "wood": 960
+        },
+        "train:19": {
+          "food": 50
+        },
+        "train:59": {
+          "gold": 150,
+          "stone": 250,
+          "wood": 200
+        },
+        "upgrade:20": {
+          "gold": 1900,
+          "stone": 1950,
+          "wood": 100
+        },
+        "upgrade:21": {
+          "gold": 160,
+          "stone": 460,
+          "wood": 200
+        },
+        "upgrade:24": {
+          "gold": 120,
+          "stone": 280,
+          "wood": 160
+        },
+        "upgrade:25": {
+          "stone": 120,
+          "wood": 200
+        },
+        "upgrade:26": {
+          "gold": 120,
+          "stone": 160
+        },
+        "upgrade:29": {
+          "gold": 1160,
+          "stone": 1600
+        },
+        "upgrade:41": {
+          "gold": 120,
+          "stone": 340,
+          "wood": 160
+        },
+        "upgrade:42": {
+          "gold": 600,
+          "stone": 300,
+          "wood": 300
+        },
+        "upgrade:52": {
+          "gold": 200,
+          "stone": 460,
+          "wood": 200
+        },
+        "upgrade:54": {
+          "gold": 1200,
+          "stone": 400,
+          "wood": 200
+        },
+        "upgrade:64": {
+          "gold": 120,
+          "stone": 160
+        }
+      },
+      "t": 600.684597333334
+    },
+    {
+      "castle_lv": 5,
+      "peer": 2001,
+      "resources": {
+        "food": 1800,
+        "gold": 1940,
+        "oil": 0,
+        "stone": 458,
+        "wood": 1476
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 300,
+          "wood": 600
+        },
+        "build:22": {
+          "stone": 150,
+          "wood": 150
+        },
+        "build:24": {
+          "gold": 240,
+          "stone": 240,
+          "wood": 480
+        },
+        "build:25": {
+          "stone": 100,
+          "wood": 160
+        },
+        "build:26": {
+          "gold": 80,
+          "stone": 100
+        },
+        "build:27": {
+          "stone": 60
+        },
+        "build:28": {
+          "wood": 240
+        },
+        "build:29": {
+          "gold": 300,
+          "stone": 600,
+          "wood": 450
+        },
+        "build:42": {
+          "gold": 200,
+          "stone": 300,
+          "wood": 400
+        },
+        "build:52": {
+          "gold": 100,
+          "stone": 200,
+          "wood": 300
+        },
+        "build:53": {
+          "gold": 400,
+          "stone": 600
+        },
+        "build:54": {
+          "gold": 200,
+          "stone": 300,
+          "wood": 400
+        },
+        "build:64": {
+          "stone": 60,
+          "wood": 50
+        },
+        "train:10": {
+          "food": 1100
+        },
+        "train:11": {
+          "food": 1400,
+          "gold": 600
+        },
+        "train:12": {
+          "food": 570,
+          "wood": 760
+        },
+        "train:15": {
+          "food": 1800,
+          "gold": 1000
+        },
+        "train:16": {
+          "gold": 240,
+          "stone": 120,
+          "wood": 320
+        },
+        "train:17": {
+          "gold": 160,
+          "stone": 100,
+          "wood": 200
+        },
+        "train:18": {
+          "gold": 120,
+          "stone": 80,
+          "wood": 480
+        },
+        "train:19": {
+          "food": 50
+        },
+        "train:59": {
+          "gold": 150,
+          "stone": 250,
+          "wood": 200
+        },
+        "upgrade:20": {
+          "gold": 1900,
+          "stone": 1950,
+          "wood": 100
+        },
+        "upgrade:21": {
+          "gold": 160,
+          "stone": 460,
+          "wood": 200
+        },
+        "upgrade:24": {
+          "gold": 120,
+          "stone": 280,
+          "wood": 160
+        },
+        "upgrade:25": {
+          "stone": 120,
+          "wood": 200
+        },
+        "upgrade:27": {
+          "gold": 60,
+          "stone": 260
+        },
+        "upgrade:29": {
+          "gold": 1160,
+          "stone": 1600
+        },
+        "upgrade:42": {
+          "gold": 600,
+          "stone": 300,
+          "wood": 300
+        },
+        "upgrade:52": {
+          "gold": 200,
+          "stone": 460,
+          "wood": 200
+        },
+        "upgrade:54": {
+          "gold": 1200,
+          "stone": 400,
+          "wood": 200
+        },
+        "upgrade:64": {
+          "gold": 120,
+          "stone": 160
+        }
+      },
+      "t": 600.684597333334
+    },
+    {
+      "castle_lv": 4,
+      "peer": 2002,
+      "resources": {
+        "food": 328,
+        "gold": 60,
+        "oil": 0,
+        "stone": 152,
+        "wood": 156
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 150,
+          "wood": 300
+        },
+        "build:24": {
+          "gold": 60,
+          "stone": 60,
+          "wood": 120
+        },
+        "build:26": {
+          "gold": 80,
+          "stone": 100
+        },
+        "build:28": {
+          "wood": 240
+        },
+        "train:10": {
+          "food": 1500
+        },
+        "train:11": {
+          "food": 980,
+          "gold": 420
+        },
+        "train:12": {
+          "food": 210,
+          "wood": 280
+        },
+        "train:15": {
+          "food": 540,
+          "gold": 300
+        },
+        "train:19": {
+          "food": 50
+        },
+        "upgrade:20": {
+          "gold": 900,
+          "stone": 950,
+          "wood": 100
+        },
+        "upgrade:21": {
+          "gold": 160,
+          "stone": 460,
+          "wood": 200
+        }
+      },
+      "t": 600.684597333334
+    }
+  ],
+  "seed": 777
+}
