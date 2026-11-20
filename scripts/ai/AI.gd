@@ -1518,6 +1518,9 @@ func build_stats() -> Dictionary:
 		"first_ok": stat_build_first_ok.duplicate(),
 		"upgrade_try": stat_upgrade_try.duplicate(),
 		"upgrade_ok": stat_upgrade_ok.duplicate(),
+		"relief_ticks": stat_relief_ticks,
+		"relief_full": stat_relief_full,
+		"relief_cmds": stat_relief_cmds,
 		"wanted_try": stat_wanted_try.duplicate(),
 		"wanted_skip": stat_wanted_skip.duplicate(true),
 	}
@@ -2616,6 +2619,7 @@ func _ai_simulation_tick(delta):
 	_update_economy_metrics(delta)
 	_tick_production(delta)
 	_tick_military_upgrade(delta)
+	_tick_pressure_relief(delta)
 	# P3.3（重做第一步）：时钟按帧推进，due() 才能拿到帧级精度；
 	# 之前只在决策轮 step 0 推进一次，短周期计时器会被压成"每轮一触发"。
 	if _ai_clock != null:
@@ -3590,8 +3594,7 @@ func _decide_stage_6() -> void:
 
 # A6：决策阶段 7
 func _decide_stage_7() -> void:
-	# 资源囤到接近上限时先泄压：补人口/建筑升级/多排兵，避免继续采集却被上限截断。
-	_relieve_resource_pressure()
+	# 泄压改由独立的每秒节拍 _tick_pressure_relief 执行（见玩家指定规则）。
 	_diplo_decide()
 
 
@@ -6655,27 +6658,123 @@ func _spend_surplus_stone_on_walls() -> bool:
 #   4) 兵营/马厩/重工不够就补生产建筑。
 # 所有支出仍然走 can_afford 系列，会保留投石机/重装科技预算；
 # 不同的是不再受“每兵种 7 个、民居 8 座”这类固定上限束缚。
-func _relieve_resource_pressure() -> void:
-	if not _resource_overflow():
-		return
-	# 第一圈城墙触发后，先保证墙圈建造资金，别把溢出的石头/木材转成升级和兵。
-	if _defense != null and _defense.has_method("first_ring_needs_priority") \
-			and _defense.first_ring_needs_priority():
-		return
-	# 石头高水位时优先升级城墙或补墙圈，而不是先造仓库把上限抬高。
-	# 仓库只是把“满仓”变成“还能装”，玩家看到的就是石头长期不花。
-	var wall_spent: bool = _spend_surplus_stone_on_walls()
-	if not wall_spent:
-		# 先补仓库：溢出时仓库直接抬高存储上限，比把资源排成兵更能解决“满仓后白采”。
-		# 必须放在泄压支出之前，否则几轮兵/升级花完后资源已低于阈值，又不会造仓库。
-		consider_warehouse_near_farmer()
-	_process_line_3()
-	_upgrade_any_affordable_building()
-	if _resource_critical():
-		_train_overflow_units()
-	_process_line_1()
+# ═══ 泄压系统 v2（玩家指定规则，2026-11-20）═══
+# 触发：2.5 分钟后，任意 2 项资源 > 库存上限的 50%。
+# 优先级：① 建造未建成的军事建筑/集市/书院 → ② 升级等级最低的建筑
+#        （主城 > 军事生产建筑 > 军事防御建筑 > 集市 > 书院）
+#        → ③ 生产军队（数量越少的兵种优先级越高）。
+# 节拍：每秒执行 1 次；一次执行必须发出 3 条成功指令才算完成，不足则反复尝试。
+const RELIEF_START_SECONDS: float = 150.0
+const RELIEF_RATIO: float = 0.5
+const RELIEF_MIN_RESOURCES: int = 2
+const RELIEF_INTERVAL: float = 1.0
+const RELIEF_SUCCESS_TARGET: int = 3
+const RELIEF_MAX_ATTEMPTS: int = 16
+const RELIEF_BUILD_ORDER: Array = [29, 24, 54, 52, 42, 21]
+const RELIEF_UPGRADE_GROUPS: Array = [
+	[20],                          # 主城
+	[21, 24, 29],                  # 军事生产建筑
+	[25, 26, 27, 53, 64, 41],      # 军事防御建筑
+	[52],                          # 集市
+	[42],                          # 书院
+]
+var _pressure_relief_timer: float = 0.0
+var stat_relief_ticks: int = 0
+var stat_relief_full: int = 0
+var stat_relief_cmds: int = 0
 
-# 买不起时返回具体缺哪种资源，用于诊断“资源很多但军队不涨”。
+func _relief_active() -> bool:
+	if battle == null or float(battle.game_time) < RELIEF_START_SECONDS:
+		return false
+	var n: int = 0
+	for rk in ["gold", "wood", "stone", "food", "oil"]:
+		if _resource_ratio(rk) > RELIEF_RATIO:
+			n += 1
+	return n >= RELIEF_MIN_RESOURCES
+
+# ① 建造未建成的军事建筑 / 集市 / 书院
+func _relief_build_once() -> bool:
+	for bid in RELIEF_BUILD_ORDER:
+		var target: int = _effective_producer_target(int(bid))
+		if count_building(int(bid)) >= target:
+			continue
+		if not _ai_can_build(int(bid)) or not can_afford_building(int(bid)):
+			continue
+		var pos: Vector3 = _get_build_position(int(bid))
+		if pos != Vector3.ZERO and build_building(int(bid), pos):
+			return true
+	return false
+
+# ② 升级等级最低的建筑（按优先级分组；同组内选当前等级最低的）
+func _relief_upgrade_once() -> bool:
+	for grp in RELIEF_UPGRADE_GROUPS:
+		var best = null
+		var best_lv: int = 99
+		for e in _cached_buildings():
+			if not (e is Building) or not is_instance_valid(e) or e.health <= 0:
+				continue
+			if not entity_belongs_to_me(e) or not (int(e.entity_id) in grp):
+				continue
+			if not e.can_upgrade():
+				continue
+			if int(e.upgrade_level) < best_lv:
+				best_lv = int(e.upgrade_level)
+				best = e
+		if best == null:
+			continue
+		if can_afford_upgrade(int(best.entity_id)):
+			var cost: Dictionary = best.get_upgrade_cost()
+			if best.perform_upgrade(battle):
+				_record_spend("upgrade:%d" % int(best.entity_id), cost)
+				return true
+	return false
+
+# ③ 生产军队：数量越少的兵种优先级越高
+func _relief_train_once() -> bool:
+	var cands: Array = []
+	for u_id in get_counter_priority():
+		if u_id in SUPPORT_UNIT_IDS or u_id in [5, 6, 10]:
+			continue
+		if not _can_produce_unit(int(u_id)):
+			continue
+		cands.append([count_unit(int(u_id)), int(u_id)])
+	cands.sort_custom(func(x, y): return int(x[0]) < int(y[0]))
+	for c in cands:
+		if not _can_train_unit_with_queue() or not can_afford(int(c[1])):
+			continue
+		if produce_unit(int(c[1]), "military.pressure_relief"):
+			return true
+	return false
+
+# 每秒节拍：最多尝试 RELIEF_MAX_ATTEMPTS 次，凑满 3 条成功指令
+func _tick_pressure_relief(delta: float) -> void:
+	if battle == null:
+		return
+	_pressure_relief_timer -= delta
+	if _pressure_relief_timer > 0.0:
+		return
+	_pressure_relief_timer = RELIEF_INTERVAL
+	if not _relief_active():
+		return
+	stat_relief_ticks += 1
+	var successes: int = 0
+	var attempts: int = 0
+	while successes < RELIEF_SUCCESS_TARGET and attempts < RELIEF_MAX_ATTEMPTS:
+		attempts += 1
+		var did: bool = false
+		if _relief_build_once():
+			did = true
+		elif _relief_upgrade_once():
+			did = true
+		elif _relief_train_once():
+			did = true
+		if not did:
+			break
+		successes += 1
+	stat_relief_cmds += successes
+	if successes >= RELIEF_SUCCESS_TARGET:
+		stat_relief_full += 1
+
 func _afford_block_reason(unit_id: int) -> String:
 	var cfg = EntityDatabase.get_config(unit_id)
 	if not cfg:
@@ -7343,6 +7442,31 @@ func _ensure_shipyard_for_oil() -> void:
 
 # 渔船(14)只采石油。_process_line_5 以前只负责造渔船，从没给它派过采集目标，
 # 所以 AI 油田即使有船也永远是 0 石油。这里每轮把空闲渔船派到最近油井。
+# 采集船诊断：有多少艘、是否拿到采集命令、离最近油井多远。
+func oil_ship_stats() -> Dictionary:
+	var out: Dictionary = {"ships": 0, "gather": 0, "idle": 0, "dist": -1.0}
+	if battle == null:
+		return out
+	var oil_nodes: Array = []
+	for e in battle.entities.get_children():
+		if e is WorldResource and e.health > 0 and String(e.resource_type) == "oil":
+			oil_nodes.append(e.global_position)
+	for e in battle.entities.get_children():
+		if not (e is Army) or e.health <= 0 or int(e.entity_id) != 14 or not entity_belongs_to_me(e):
+			continue
+		out["ships"] = int(out["ships"]) + 1
+		if String(e.current_order) in ["gather", "deliver"]:
+			out["gather"] = int(out["gather"]) + 1
+		else:
+			out["idle"] = int(out["idle"]) + 1
+		if not oil_nodes.is_empty():
+			var best: float = 1e9
+			for pos in oil_nodes:
+				best = minf(best, e.global_position.distance_to(pos))
+			if float(out["dist"]) < 0.0 or best < float(out["dist"]):
+				out["dist"] = best
+	return out
+
 func _assign_fishing_boats() -> void:
 	if battle == null:
 		return
