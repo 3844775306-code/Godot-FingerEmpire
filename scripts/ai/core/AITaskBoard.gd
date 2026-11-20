@@ -13,10 +13,13 @@ func add(kind: String, target: int, cost: Dictionary, weight: float, gain: float
 		total += float(int(cost[k]))
 	if total <= 0.0:
 		total = 1.0
+	# 优先按"建筑优先级权重"排序（主城 100 > 军事生产 80 > 民居 70 > 防御 40 >
+	# 集市/书院 35），同权重内再按 收益/成本。原来纯 收益/成本 会让兵营升级
+	# 永远排在主城前面，导致主城长期停在 2 级。
 	tasks.append({
 		"kind": kind, "target": target, "cost": cost,
 		"weight": weight, "gain": gain,
-		"score": weight * gain / total,
+		"score": weight * 10000.0 + gain * 100.0 / total,
 	})
 
 func sorted_tasks() -> Array:

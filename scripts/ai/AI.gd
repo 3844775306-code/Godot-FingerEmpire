@@ -285,6 +285,36 @@ var stat_board_ticks: int = 0
 var stat_board_full: int = 0
 var stat_board_cmds: int = 0
 var stat_board_fail: Dictionary = {}
+# 焦点任务锁定（避免选中后被其它任务抢钱）与同类升级冷却（实现"升级流水线"轮转）
+var _board_focus_task: Dictionary = {}
+var _board_focus_until: float = 0.0
+var _board_upgrade_cd: Dictionary = {}
+var stat_board_afford_skip: int = 0
+
+func _task_raw_affordable(t: Dictionary) -> bool:
+	var cost: Dictionary = t.get("cost", {})
+	var res: Dictionary = _get_resources()
+	for k in cost.keys():
+		if int(res.get(k, 0)) < int(cost[k]):
+			return false
+	return true
+
+func _board_lock_focus(t: Dictionary) -> void:
+	_board_focus_task = t.duplicate()
+	_board_focus_until = float(battle.game_time) + 2.0
+	var kind: String = String(t.get("kind", "build"))
+	var tk: String = "build"
+	if kind == "train":
+		tk = _spend_kind_for_unit(int(t["target"]))
+	elif kind == "repair":
+		tk = "fixed"
+	_treasury.set_focus(tk, t.get("cost", {}))
+
+func _board_unlock_focus() -> void:
+	_board_focus_task = {}
+	_board_focus_until = 0.0
+	if _treasury != null:
+		_treasury.clear_focus()
 const BOARD_INTERVAL: float = 1.0
 const BOARD_SUCCESS_TARGET: int = 3
 const BOARD_MAX_ATTEMPTS: int = 20
@@ -780,6 +810,9 @@ func _board_refresh() -> void:
 		if not entity_belongs_to_me(e) or not e.can_upgrade():
 			continue
 		var bid: int = int(e.entity_id)
+		# 升级流水线：同类型刚升过就冷却 2 秒，避免一直抢同一类
+		if _board_upgrade_cd.has(bid) and float(_board_upgrade_cd[bid]) > float(battle.game_time):
+			continue
 		var lv: int = int(e.upgrade_level)
 		if seen.has(bid) and int(seen[bid]) <= lv:
 			continue
@@ -788,15 +821,19 @@ func _board_refresh() -> void:
 		if cost.is_empty():
 			continue
 		_board.add("upgrade", bid, cost, float(BOARD_BUILD_WEIGHT.get(bid, 20.0)), float(5 - lv))
-	# 3) 训练：军队低于曲线时补
-	if count_land_army() < _effective_army_target():
+	# 3) 训练：军队低于曲线时补；缺口越大权重越高（最高超过主城优先级）
+	var army_target: int = _effective_army_target()
+	var army_now: int = count_land_army()
+	if army_now < army_target:
+		var deficit: float = float(army_target - army_now) / maxf(float(army_target), 1.0)
+		var train_weight: float = 85.0 + 45.0 * clampf(deficit, 0.0, 1.0)
 		for uid in get_counter_priority():
 			if int(uid) in SUPPORT_UNIT_IDS or int(uid) in [5, 6, 10]:
 				continue
 			if count_unit(int(uid)) >= _unit_type_cap():
 				continue
 			var ucfg: Dictionary = EntityDatabase.get_config(int(uid))
-			_board.add("train", int(uid), ucfg.get("cost", {}), 80.0, 1.0)
+			_board.add("train", int(uid), ucfg.get("cost", {}), train_weight, 1.0)
 	# 4) 修理（受损建筑）
 	for e in _cached_buildings():
 		if not (e is Building) or not is_instance_valid(e) or e.health <= 0:
@@ -854,10 +891,26 @@ func _tick_task_board(delta: float) -> void:
 		return
 	_board_timer = BOARD_INTERVAL
 	_treasury_sync()
-	_board_refresh()
 	stat_board_ticks += 1
-	var arr: Array = _board.sorted_tasks()
+	var now: float = float(battle.game_time)
 	var cmds: int = 0
+	# ① 先处理锁定的焦点任务：攒够钱就执行；超时则放弃
+	if not _board_focus_task.is_empty():
+		if now < _board_focus_until:
+			if _task_raw_affordable(_board_focus_task):
+				var r0: String = _board_execute(_board_focus_task)
+				if r0 == "ok":
+					cmds += 1
+					stat_board_cmds += 1
+					_board_unlock_focus()
+				else:
+					stat_board_fail[r0] = int(stat_board_fail.get(r0, 0)) + 1
+					_board_unlock_focus()
+		else:
+			_board_unlock_focus()
+	# ② 扫任务板
+	_board_refresh()
+	var arr: Array = _board.sorted_tasks()
 	var attempts: int = 0
 	for t in arr:
 		if cmds >= BOARD_SUCCESS_TARGET or attempts >= BOARD_MAX_ATTEMPTS:
@@ -869,17 +922,21 @@ func _tick_task_board(delta: float) -> void:
 			tkind = _spend_kind_for_unit(int(t["target"]))
 		elif kind == "repair":
 			tkind = "fixed"
-		elif kind == "upgrade":
-			tkind = "build"
+		# 成本预检：付不起不调用执行器（原来会造成数万次无意义失败）
+		if not _task_raw_affordable(t):
+			stat_board_afford_skip += 1
+			if _board_focus_task.is_empty() and kind == "upgrade":
+				_board_lock_focus(t)
+			continue
 		if not _treasury_kind_allows(tkind, t["cost"]):
 			stat_board_fail["budget_" + tkind] = int(stat_board_fail.get("budget_" + tkind, 0)) + 1
 			continue
-		_treasury.set_focus(tkind, t["cost"])
 		var r: String = _board_execute(t)
-		_treasury.clear_focus()
 		if r == "ok":
 			cmds += 1
 			stat_board_cmds += 1
+			if kind == "upgrade":
+				_board_upgrade_cd[int(t["target"])] = now + 2.0
 		else:
 			stat_board_fail[r] = int(stat_board_fail.get(r, 0)) + 1
 	if cmds >= BOARD_SUCCESS_TARGET:
@@ -1721,6 +1778,7 @@ func build_stats() -> Dictionary:
 		"board_full": stat_board_full,
 		"board_cmds": stat_board_cmds,
 		"board_fail": stat_board_fail.duplicate(),
+		"board_afford_skip": stat_board_afford_skip,
 		"relief_ticks": stat_relief_ticks,
 		"relief_full": stat_relief_full,
 		"relief_cmds": stat_relief_cmds,

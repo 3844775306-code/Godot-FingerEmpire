@@ -63,10 +63,15 @@ func bucket_can_afford(kind: String, cost: Dictionary) -> bool:
 
 # 判断"真实资源 + 焦点预留"是否允许（不看桶）
 func reserve_allows(kind: String, cost: Dictionary, real_res: Dictionary) -> bool:
-	if _focus_kind == "" or kind == _focus_kind:
+	# 只保护"同类"任务的钱：焦点是升级时，不应冻结军队/固定支出的预算。
+	if _focus_kind == "" or kind != _focus_kind:
 		return true
 	for k in _focus_cost.keys():
 		if int(_focus_cost[k]) <= 0:
+			continue
+		# 只检查"这笔支出真正会消耗的资源"：买农民花 0 金时，不应因为要留 300 金
+		# 升主城而被拒绝（那会把经济活活饿死，实测农民掉到 5 个）。
+		if int(cost.get(k, 0)) <= 0:
 			continue
 		if int(real_res.get(k, 0)) - int(cost.get(k, 0)) < int(_focus_cost[k]):
 			return false
