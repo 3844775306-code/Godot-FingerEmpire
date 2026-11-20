@@ -754,7 +754,7 @@ func _try_build_age_requirement(building_id: int) -> bool:
 
 # ═══ 任务板 / 收银台（2026-11-20 新框架）═══
 const BOARD_QUOTA: Dictionary = {
-	20: 1, 21: 4, 22: 2, 23: 1, 24: 2, 25: 4, 26: 4, 27: 20,
+	20: 1, 21: 4, 22: 2, 23: 1, 24: 3, 25: 4, 26: 4, 27: 20,
 	28: 8, 29: 1, 41: 2, 42: 2, 52: 2, 54: 2, 64: 8,
 }
 const BOARD_BUILD_WEIGHT: Dictionary = {
@@ -853,7 +853,13 @@ func _board_refresh() -> void:
 			if count_unit(int(uid)) >= _unit_type_cap():
 				continue
 			var ucfg: Dictionary = EntityDatabase.get_config(int(uid))
-			_board.add("train", int(uid), ucfg.get("cost", {}), train_weight, 1.0)
+			var uw: float = train_weight
+			# 攻城类（火炮16/投石车17/攻城车18）单独保底：军队目标 1/6、至少 4 个
+			if int(uid) in [16, 17, 18]:
+				var siege_target: int = maxi(4, int(ceil(float(army_target) / 6.0)))
+				if count_unit(int(uid)) < siege_target:
+					uw += 15.0
+			_board.add("train", int(uid), ucfg.get("cost", {}), uw, 1.0)
 	# 4) 修理（受损建筑）
 	for e in _cached_buildings():
 		if not (e is Building) or not is_instance_valid(e) or e.health <= 0:
@@ -945,7 +951,7 @@ func _tick_task_board(delta: float) -> void:
 		# 成本预检：付不起不调用执行器（原来会造成数万次无意义失败）
 		if not _task_raw_affordable(t):
 			stat_board_afford_skip += 1
-			if _board_focus_task.is_empty() and kind == "upgrade":
+			if _board_focus_task.is_empty() and kind == "upgrade" and int(t["target"]) == 20:
 				_board_lock_focus(t)
 			continue
 		if not _treasury_kind_allows(tkind, t["cost"]):
@@ -3883,7 +3889,7 @@ func _missing_cost_text(cost: Dictionary) -> String:
 # 攻城车间要求主城3级；中期资源常被兵营/升级吃掉，导致迟迟不建。
 # 主城3级后只要资源够就优先补一座，之后再继续补民居/科技。
 func _ensure_siege_workshop() -> void:
-	if battle == null or count_building(24) > 0:
+	if battle == null or count_building(24) >= 3:
 		return
 	var castle = get_peer_castle(my_peer_id)
 	if castle == null or castle.upgrade_level < 3:
