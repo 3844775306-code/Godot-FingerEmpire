@@ -2357,7 +2357,7 @@ func _place_resources():
 	var guaranteed = [
 		{"type":3, "min_sz":3, "max_sz":4, "dist":8,  "terrain":0},  # farmland
 		{"type":1, "min_sz":5, "max_sz":6, "dist":12, "terrain":0, "near_mountain":true},  # forest
-		{"type":2, "min_sz":2, "max_sz":3, "dist":30, "terrain":0, "adjacent_mountains":2},  # stone (山边平地)
+		{"type":2, "min_sz":2, "max_sz":3, "dist":22, "terrain":0, "adjacent_mountains":2},  # stone (山边平地)
 		{"type":0, "min_sz":2, "max_sz":3, "dist":10, "terrain":0},  # gold
 	]
 	if wood_near_any:
@@ -2380,6 +2380,20 @@ func _place_resources():
 	for castle in castles:
 		for gu in guaranteed:
 			_place_group_near(gu.type, gu.min_sz, gu.max_sz, castle[0], castle[1], gu.dist, gu.terrain, placed, size, gu.get("near_mountain", false), gu.get("adjacent_mountains", 0))
+	# fallback: guarantee gold/wood/stone/food within 35 cells of every castle
+	for castle in castles:
+		for gu in guaranteed:
+			var found := false
+			for rp in resource_positions:
+				if int(rp.get("type", -1)) != int(gu["type"]):
+					continue
+				var dx: float = float(rp.get("gx", 0)) - float(castle[0])
+				var dy: float = float(rp.get("gy", 0)) - float(castle[1])
+				if dx * dx + dy * dy <= 35.0 * 35.0:
+					found = true
+					break
+			if not found:
+				_place_group_near(int(gu["type"]), 1, 2, castle[0], castle[1], 20, 0, placed, size, false, 0)
 	# 三岛登陆：三座孤岛都要能独立开局/中转，空岛也保底补木石金田
 	if bool(map_preset.get("island_staging", false)):
 		var staging = [

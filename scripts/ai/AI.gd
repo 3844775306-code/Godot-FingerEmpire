@@ -6852,7 +6852,10 @@ func _share_resources_with_team() -> void:
 			var surplus: float = float(my_res.get(rk, 0)) - float(my_lim.get(rk, 500)) * TEAM_SHARE_SURPLUS_RATIO
 			if surplus < 80.0:
 				continue
-			var amt: int = int(minf(surplus, float(TEAM_SHARE_MAX_AMOUNT)))
+			var cap_amt: float = float(TEAM_SHARE_MAX_AMOUNT)
+			if t >= 15.0:
+				cap_amt = 250.0
+			var amt: int = int(minf(surplus, cap_amt))
 			if amt <= 0:
 				continue
 			var r: Dictionary = battle.tribute_resources(my_peer_id, pid, rk, amt)

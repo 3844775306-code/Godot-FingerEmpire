@@ -1,0 +1,217 @@
+{
+  "peers": [
+    {
+      "castle_lv": 4,
+      "peer": 2000,
+      "resources": {
+        "food": 15,
+        "gold": 310,
+        "oil": 0,
+        "stone": 748,
+        "wood": 1548
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 300,
+          "wood": 600
+        },
+        "build:27": {
+          "stone": 120
+        },
+        "build:28": {
+          "wood": 510
+        },
+        "build:7": {
+          "wood": 50
+        },
+        "train:10": {
+          "food": 1400
+        },
+        "train:11": {
+          "food": 770,
+          "gold": 330
+        },
+        "train:19": {
+          "food": 50
+        },
+        "upgrade:20": {
+          "gold": 900,
+          "stone": 950,
+          "wood": 100
+        },
+        "upgrade:27": {
+          "stone": 100
+        }
+      },
+      "t": 600.978928
+    },
+    {
+      "castle_lv": 3,
+      "peer": 2001,
+      "resources": {
+        "food": 472,
+        "gold": 400,
+        "oil": 0,
+        "stone": 604,
+        "wood": 800
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 200,
+          "wood": 400
+        },
+        "build:27": {
+          "stone": 180
+        },
+        "build:28": {
+          "wood": 270
+        },
+        "build:41": {
+          "stone": 40,
+          "wood": 80
+        },
+        "train:10": {
+          "food": 1250
+        },
+        "train:11": {
+          "food": 1190,
+          "gold": 510
+        },
+        "train:19": {
+          "food": 50
+        },
+        "upgrade:20": {
+          "gold": 300,
+          "stone": 350,
+          "wood": 100
+        },
+        "upgrade:41": {
+          "stone": 100,
+          "wood": 160
+        }
+      },
+      "t": 600.978928
+    },
+    {
+      "castle_lv": 3,
+      "peer": 1000,
+      "resources": {
+        "food": 440,
+        "gold": 500,
+        "oil": 0,
+        "stone": 333,
+        "wood": 542
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 50,
+          "wood": 100
+        },
+        "build:27": {
+          "stone": 180
+        },
+        "build:28": {
+          "wood": 570
+        },
+        "build:41": {
+          "stone": 40,
+          "wood": 80
+        },
+        "train:10": {
+          "food": 1250
+        },
+        "train:19": {
+          "food": 50
+        },
+        "upgrade:20": {
+          "gold": 300,
+          "stone": 350,
+          "wood": 100
+        },
+        "upgrade:27": {
+          "stone": 100
+        }
+      },
+      "t": 600.978928
+    },
+    {
+      "castle_lv": 4,
+      "peer": 1001,
+      "resources": {
+        "food": 420,
+        "gold": 800,
+        "oil": 0,
+        "stone": 800,
+        "wood": 740
+      },
+      "seed": 777,
+      "spend": {
+        "build:28": {
+          "wood": 300
+        },
+        "train:10": {
+          "food": 1200
+        },
+        "train:19": {
+          "food": 50
+        },
+        "upgrade:20": {
+          "gold": 900,
+          "stone": 950,
+          "wood": 100
+        }
+      },
+      "t": 600.978928
+    },
+    {
+      "castle_lv": 2,
+      "peer": 1002,
+      "resources": {
+        "food": 78,
+        "gold": 146,
+        "oil": 0,
+        "stone": 256,
+        "wood": 292
+      },
+      "seed": 777,
+      "spend": {
+        "build:21": {
+          "stone": 150,
+          "wood": 300
+        },
+        "build:27": {
+          "stone": 60
+        },
+        "build:28": {
+          "wood": 270
+        },
+        "build:41": {
+          "stone": 20,
+          "wood": 40
+        },
+        "build:7": {
+          "wood": 150
+        },
+        "train:10": {
+          "food": 1700
+        },
+        "train:11": {
+          "food": 1470,
+          "gold": 630
+        },
+        "train:19": {
+          "food": 50
+        },
+        "upgrade:20": {
+          "gold": 300,
+          "stone": 250
+        }
+      },
+      "t": 600.978928
+    }
+  ],
+  "seed": 777
+}
