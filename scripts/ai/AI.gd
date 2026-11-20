@@ -1521,6 +1521,9 @@ func build_stats() -> Dictionary:
 		"relief_ticks": stat_relief_ticks,
 		"relief_full": stat_relief_full,
 		"relief_cmds": stat_relief_cmds,
+		"relief_attempts": stat_relief_attempts,
+		"relief_break": stat_relief_break.duplicate(true),
+		"relief_fail": stat_relief_fail.duplicate(),
 		"wanted_try": stat_wanted_try.duplicate(),
 		"wanted_skip": stat_wanted_skip.duplicate(true),
 	}
@@ -6679,7 +6682,11 @@ const RELIEF_UPGRADE_GROUPS: Array = [
 	[42],                          # 书院
 ]
 var _pressure_relief_timer: float = 0.0
+var _relief_reason: String = ""
 var stat_relief_ticks: int = 0
+var stat_relief_break: Dictionary = {}      # 一次尝试（3 条未满）中断时的原因
+var stat_relief_fail: Dictionary = {}       # 各优先级动作失败原因累计
+var stat_relief_attempts: int = 0
 var stat_relief_full: int = 0
 var stat_relief_cmds: int = 0
 
@@ -6694,15 +6701,26 @@ func _relief_active() -> bool:
 
 # ① 建造未建成的军事建筑 / 集市 / 书院
 func _relief_build_once() -> bool:
+	var last: String = "build_none"
 	for bid in RELIEF_BUILD_ORDER:
 		var target: int = _effective_producer_target(int(bid))
 		if count_building(int(bid)) >= target:
+			last = "build_at_target"
 			continue
-		if not _ai_can_build(int(bid)) or not can_afford_building(int(bid)):
+		if not _ai_can_build(int(bid)):
+			last = "build_locked"
+			continue
+		if not can_afford_building(int(bid)):
+			last = "build_unaffordable"
 			continue
 		var pos: Vector3 = _get_build_position(int(bid))
-		if pos != Vector3.ZERO and build_building(int(bid), pos):
+		if pos == Vector3.ZERO:
+			last = "build_nopos"
+			continue
+		if build_building(int(bid), pos):
 			return true
+		last = "build_fail"
+	_relief_reason = last
 	return false
 
 # ② 升级等级最低的建筑（按优先级分组；同组内选当前等级最低的）
@@ -6722,11 +6740,24 @@ func _relief_upgrade_once() -> bool:
 				best = e
 		if best == null:
 			continue
-		if can_afford_upgrade(int(best.entity_id)):
-			var cost: Dictionary = best.get_upgrade_cost()
-			if best.perform_upgrade(battle):
-				_record_spend("upgrade:%d" % int(best.entity_id), cost)
-				return true
+		# 同类型已在升级（全局同类只允许一个工程）时，换下一组
+		if not can_afford_upgrade(int(best.entity_id)):
+			continue
+		var cost: Dictionary = best.get_upgrade_cost()
+		if best.perform_upgrade(battle):
+			_record_spend("upgrade:%d" % int(best.entity_id), cost)
+			return true
+	# 汇总：哪一组有可升级目标、但被"同类在升级/资源不足"挡住
+	for grp in RELIEF_UPGRADE_GROUPS:
+		for e in _cached_buildings():
+			if e is Building and is_instance_valid(e) and e.health > 0 \
+					and entity_belongs_to_me(e) and int(e.entity_id) in grp and e.can_upgrade():
+				if not can_afford_upgrade(int(e.entity_id)):
+					_relief_reason = "upgrade_unaffordable"
+				else:
+					_relief_reason = "upgrade_fail"
+				return false
+	_relief_reason = "upgrade_none"
 	return false
 
 # ③ 生产军队：数量越少的兵种优先级越高
@@ -6739,11 +6770,18 @@ func _relief_train_once() -> bool:
 			continue
 		cands.append([count_unit(int(u_id)), int(u_id)])
 	cands.sort_custom(func(x, y): return int(x[0]) < int(y[0]))
+	var last: String = "train_none"
 	for c in cands:
-		if not _can_train_unit_with_queue() or not can_afford(int(c[1])):
+		if not _can_train_unit_with_queue():
+			last = "train_pop_full"
+			continue
+		if not can_afford(int(c[1])):
+			last = "train_unaffordable"
 			continue
 		if produce_unit(int(c[1]), "military.pressure_relief"):
 			return true
+		last = "train_cap_or_queue"
+	_relief_reason = last
 	return false
 
 # 每秒节拍：最多尝试 RELIEF_MAX_ATTEMPTS 次，凑满 3 条成功指令
@@ -6761,16 +6799,26 @@ func _tick_pressure_relief(delta: float) -> void:
 	var attempts: int = 0
 	while successes < RELIEF_SUCCESS_TARGET and attempts < RELIEF_MAX_ATTEMPTS:
 		attempts += 1
-		var did: bool = false
+		stat_relief_attempts += 1
+		_relief_reason = ""
 		if _relief_build_once():
-			did = true
-		elif _relief_upgrade_once():
-			did = true
-		elif _relief_train_once():
-			did = true
-		if not did:
-			break
-		successes += 1
+			successes += 1
+			continue
+		var r1: String = _relief_reason
+		if _relief_upgrade_once():
+			successes += 1
+			continue
+		var r2: String = _relief_reason
+		if _relief_train_once():
+			successes += 1
+			continue
+		var r3: String = _relief_reason
+		var brk: String = r1 + "|" + r2 + "|" + r3
+		stat_relief_break[brk] = int(stat_relief_break.get(brk, 0)) + 1
+		stat_relief_fail[r1] = int(stat_relief_fail.get(r1, 0)) + 1
+		stat_relief_fail[r2] = int(stat_relief_fail.get(r2, 0)) + 1
+		stat_relief_fail[r3] = int(stat_relief_fail.get(r3, 0)) + 1
+		break
 	stat_relief_cmds += successes
 	if successes >= RELIEF_SUCCESS_TARGET:
 		stat_relief_full += 1
