@@ -3005,6 +3005,8 @@ func _own_tower_near(pos: Vector3, radius: float) -> bool:
 
 # ── 防守升级：只升级塔/墙，优先威胁方向 ──
 func _manage_defense_upgrades(castle, delta: float) -> void:
+	# 新框架：防御塔升级由 AI 任务板统一执行。
+	return
 	if not _clock.due("defense_upgrade"):
 		return
 	var now: float = float(_ctx.game_time())

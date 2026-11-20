@@ -15,6 +15,8 @@ const AIConfigScript = preload("res://scripts/ai/core/AIConfig.gd")
 const AIClockScript = preload("res://scripts/ai/core/AIClock.gd")
 const AITraceScript = preload("res://scripts/ai/core/AITrace.gd")
 const AITickPipelineScript = preload("res://scripts/ai/core/AITickPipeline.gd")
+const AITreasuryScript = preload("res://scripts/ai/core/AITreasury.gd")
+const AITaskBoardScript = preload("res://scripts/ai/core/AITaskBoard.gd")
 const AIContextScript = preload("res://scripts/ai/world/AIContext.gd")
 const AIPortsScript = preload("res://scripts/ai/ports/AIPorts.gd")
 const AISituationScript = preload("res://scripts/ai/world/AISituation.gd")
@@ -274,6 +276,18 @@ var _director_defend_actions: int = 0
 var _decide_seq_no: int = 0
 # A6：决策阶段名与顺序的唯一事实来源（数值 step 只用于内部推进）。
 var _pipeline = AITickPipelineScript.new()
+# 唯一收银台 + 任务板（2026-11-20 新框架）
+var _treasury = null
+var _board = null
+var _treasury_last_res: Dictionary = {}
+var _board_timer: float = 0.0
+var stat_board_ticks: int = 0
+var stat_board_full: int = 0
+var stat_board_cmds: int = 0
+var stat_board_fail: Dictionary = {}
+const BOARD_INTERVAL: float = 1.0
+const BOARD_SUCCESS_TARGET: int = 3
+const BOARD_MAX_ATTEMPTS: int = 20
 const DECIDE_STAGE_NAMES: Array = [
 	"limits", "clear_targets", "visibility", "scout", "primary_enemy",
 	"pressure_house_military", "age_upgrade", "relieve_diplo", "defense",
@@ -458,6 +472,10 @@ func _update_resource_pressure(delta: float) -> void:
 # 只按固定值补兵，人口空着也不花。这里在进入中后期或资源偏高时按人口缺口
 # 抬高目标，真正把收入转成人口和兵力。
 func _effective_army_target() -> int:
+	# 新框架：兵力目标 = 每分钟 5 个（10 分钟 50），封顶 60；人口不足时由民居任务解决。
+	if battle != null:
+		var curve: int = clampi(5 * int(float(battle.game_time) / 60.0), 5, 60)
+		return curve
 	var target: int = target_army_count
 	var pop: Dictionary = _get_population()
 	var free_pop: int = maxi(0, int(pop.get("max", 0)) - int(pop.get("current", 0)))
@@ -703,6 +721,169 @@ func _try_build_age_requirement(building_id: int) -> bool:
 	if pos == Vector3.ZERO:
 		return false
 	return build_building(building_id, pos)
+
+# ═══ 任务板 / 收银台（2026-11-20 新框架）═══
+const BOARD_QUOTA: Dictionary = {
+	20: 1, 21: 4, 22: 2, 23: 1, 24: 2, 25: 4, 26: 4, 27: 20,
+	28: 8, 29: 1, 41: 2, 42: 2, 52: 2, 54: 2, 64: 8,
+}
+const BOARD_BUILD_WEIGHT: Dictionary = {
+	20: 100.0, 21: 80.0, 29: 80.0, 24: 80.0, 28: 70.0, 25: 40.0, 26: 40.0,
+	27: 40.0, 64: 40.0, 41: 30.0, 52: 35.0, 42: 35.0, 54: 35.0, 22: 30.0, 23: 20.0,
+}
+
+func _spend_kind_for_unit(unit_id: int) -> String:
+	# 农民/手推车/贸易车/运载船/战船/采集船 = 经济投资 → 建筑桶
+	if int(unit_id) in [10, 5, 6, 9, 13, 14]:
+		return "build"
+	# 商人/官员 = 固定支出（薪水/本金）
+	if int(unit_id) in SUPPORT_UNIT_IDS:
+		return "fixed"
+	return "army"
+
+func _treasury_kind_allows(kind: String, cost: Dictionary) -> bool:
+	if _treasury == null:
+		return true
+	# 预算是"软比例"：建筑/军队不按单笔交易卡上限（否则主城/29 号厂这种
+	# 大额升级永远买不起）；只对固定支出（修理/薪水/外交）保留 10% 硬约束。
+	if kind == "fixed" and not _treasury.bucket_can_afford("fixed", cost):
+		return false
+	return _treasury.reserve_allows(kind, cost, _get_resources())
+
+func _treasury_commit(kind: String, cost: Dictionary) -> void:
+	if _treasury != null:
+		_treasury.commit(kind, cost)
+
+func _treasury_sync() -> void:
+	if _treasury == null:
+		return
+	# 实时分桶：桶余额 = 当前库存 × 比例。花掉的资源下一帧自然从桶里消失，
+	# 不会像"累积余额"那样长期漂移成 0（实测 budget_build 被拒 4.7 万次）。
+	_treasury.init_from(_get_resources())
+
+# 生成任务：建造（配额内未建）/ 升级（每类最低级）/ 训练（兵力曲线）/ 修理
+func _board_refresh() -> void:
+	_board.clear()
+	# 1) 建造
+	for bid in BOARD_QUOTA.keys():
+		if count_building(int(bid)) >= int(BOARD_QUOTA[bid]):
+			continue
+		if not _ai_can_build(int(bid)):
+			continue
+		var cfg: Dictionary = EntityDatabase.get_config(int(bid))
+		_board.add("build", int(bid), cfg.get("cost", {}), float(BOARD_BUILD_WEIGHT.get(int(bid), 20.0)), 1.0)
+	# 2) 升级：每类建筑选"等级最低"的一座
+	var seen: Dictionary = {}
+	for e in _cached_buildings():
+		if not (e is Building) or not is_instance_valid(e) or e.health <= 0:
+			continue
+		if not entity_belongs_to_me(e) or not e.can_upgrade():
+			continue
+		var bid: int = int(e.entity_id)
+		var lv: int = int(e.upgrade_level)
+		if seen.has(bid) and int(seen[bid]) <= lv:
+			continue
+		seen[bid] = lv
+		var cost: Dictionary = e.get_upgrade_cost()
+		if cost.is_empty():
+			continue
+		_board.add("upgrade", bid, cost, float(BOARD_BUILD_WEIGHT.get(bid, 20.0)), float(5 - lv))
+	# 3) 训练：军队低于曲线时补
+	if count_land_army() < _effective_army_target():
+		for uid in get_counter_priority():
+			if int(uid) in SUPPORT_UNIT_IDS or int(uid) in [5, 6, 10]:
+				continue
+			if count_unit(int(uid)) >= _unit_type_cap():
+				continue
+			var ucfg: Dictionary = EntityDatabase.get_config(int(uid))
+			_board.add("train", int(uid), ucfg.get("cost", {}), 80.0, 1.0)
+	# 4) 修理（受损建筑）
+	for e in _cached_buildings():
+		if not (e is Building) or not is_instance_valid(e) or e.health <= 0:
+			continue
+		if not entity_belongs_to_me(e) or e.health >= e.max_health * 0.5:
+			continue
+		if not e.has_method("repair_cost"):
+			continue
+		var rcost: Dictionary = e.repair_cost()
+		if rcost.is_empty():
+			continue
+		_board.add("repair", int(e.entity_id), rcost, 40.0, 1.0)
+
+func _board_upgrade_entity(bid: int):
+	var best = null
+	for e in _cached_buildings():
+		if not (e is Building) or not is_instance_valid(e) or e.health <= 0:
+			continue
+		if not entity_belongs_to_me(e) or int(e.entity_id) != bid or not e.can_upgrade():
+			continue
+		if best == null or int(e.upgrade_level) < int(best.upgrade_level):
+			best = e
+	return best
+
+func _board_execute(t: Dictionary) -> String:
+	var kind: String = String(t["kind"])
+	var target: int = int(t["target"])
+	match kind:
+		"build":
+			var pos: Vector3 = _get_build_position(target)
+			if pos == Vector3.ZERO:
+				return "nopos"
+			return "ok" if build_building(target, pos) else "build_fail"
+		"upgrade":
+			var ent = _board_upgrade_entity(target)
+			if ent == null:
+				return "no_target"
+			return "ok" if _commit_upgrade(ent, target) else "upgrade_fail"
+		"train":
+			return "ok" if produce_unit(target, "board.train") else "train_fail"
+		"repair":
+			if battle == null or not battle.has_method("repair_building"):
+				return "no_repair_api"
+			for e in _cached_buildings():
+				if e is Building and is_instance_valid(e) and entity_belongs_to_me(e) and int(e.entity_id) == target and e.health < e.max_health:
+					return "ok" if battle.repair_building(e) else "repair_fail"
+			return "no_target"
+	return "unknown"
+
+func _tick_task_board(delta: float) -> void:
+	if battle == null or _board == null or _treasury == null:
+		return
+	_board_timer -= delta
+	if _board_timer > 0.0:
+		return
+	_board_timer = BOARD_INTERVAL
+	_treasury_sync()
+	_board_refresh()
+	stat_board_ticks += 1
+	var arr: Array = _board.sorted_tasks()
+	var cmds: int = 0
+	var attempts: int = 0
+	for t in arr:
+		if cmds >= BOARD_SUCCESS_TARGET or attempts >= BOARD_MAX_ATTEMPTS:
+			break
+		attempts += 1
+		var kind: String = String(t["kind"])
+		var tkind: String = "build"
+		if kind == "train":
+			tkind = _spend_kind_for_unit(int(t["target"]))
+		elif kind == "repair":
+			tkind = "fixed"
+		elif kind == "upgrade":
+			tkind = "build"
+		if not _treasury_kind_allows(tkind, t["cost"]):
+			stat_board_fail["budget_" + tkind] = int(stat_board_fail.get("budget_" + tkind, 0)) + 1
+			continue
+		_treasury.set_focus(tkind, t["cost"])
+		var r: String = _board_execute(t)
+		_treasury.clear_focus()
+		if r == "ok":
+			cmds += 1
+			stat_board_cmds += 1
+		else:
+			stat_board_fail[r] = int(stat_board_fail.get(r, 0)) + 1
+	if cmds >= BOARD_SUCCESS_TARGET:
+		stat_board_full += 1
 
 func _deduct_resources(cost: Dictionary) -> bool:
 	if my_peer_id != -1:
@@ -1223,6 +1404,8 @@ func _trebuchet_unlocked() -> bool:
 # 这里在解锁后进入短暂的“攒钱模式”：除 59 本身外，其他消费都要求扣完后仍能支付 59。
 # 防守或人口已满时不启用，避免 AI 为了憋投石机而不补兵/不造民居。
 func _trebuchet_reserve_active() -> bool:
+	# 新框架：不再单独为投石机锁钱（由任务板决定）。
+	return false
 	if not _trebuchet_pending():
 		_trebuchet_save_started = -1.0
 		return false
@@ -1279,6 +1462,7 @@ func _heavy_siege_tech_reserve_cost() -> Dictionary:
 	return b29.get_upgrade_cost()
 
 func _heavy_siege_tech_reserve_active() -> bool:
+	return false
 	if _is_defending():
 		return false
 	var cost = _heavy_siege_tech_reserve_cost()
@@ -1310,6 +1494,8 @@ func _try_produce_trebuchet() -> bool:
 
 # 重装武器厂4级需要城堡4级；城堡等级不够时先升城堡，够了一级一级升 29。
 func _ensure_heavy_siege_tech() -> bool:
+	# 新框架：29 号厂/主城升级由任务板统一排序。
+	return false
 	if not _trebuchet_pending():
 		return false
 	var b29: Building = null
@@ -1420,7 +1606,8 @@ const MAX_MILITARY_PER_TYPE: int = 10
 var _relief_in_progress: bool = false
 
 func _unit_type_cap() -> int:
-	var base: int = 20 if GameSettings.test_mode_ai_takeover else MAX_MILITARY_PER_TYPE
+	# 新框架：常规上限 15（兵力曲线 5/分钟 × 10 分钟 = 50，需要 ≥4 个兵种支撑）
+	var base: int = 20 if GameSettings.test_mode_ai_takeover else 15
 	# 泄压期间单兵种上限 ×2：否则中后期每种兵都顶到 10，泄压造兵永远 type_cap。
 	if _relief_in_progress:
 		base *= 2
@@ -1440,6 +1627,8 @@ func produce_unit(unit_id: int, trace_rule: String = "") -> bool:
 	var _trace_ok: bool = _produce_unit_impl(unit_id)
 	AITraceScript.result(_trace_seq, _trace_ok, _last_produce_reject if not _trace_ok else "", {"unit": unit_id})
 	if _trace_ok:
+		var _pk: String = _spend_kind_for_unit(int(unit_id))
+		_treasury_commit(_pk, EntityDatabase.get_config(unit_id).get("cost", {}))
 		stat_produce_ok += 1
 		stat_produced_units[int(unit_id)] = int(stat_produced_units.get(int(unit_id), 0)) + 1
 		_record_spend("train:%d" % int(unit_id), EntityDatabase.get_config(unit_id).get("cost", {}))
@@ -1528,6 +1717,10 @@ func build_stats() -> Dictionary:
 		"first_ok": stat_build_first_ok.duplicate(),
 		"upgrade_try": stat_upgrade_try.duplicate(),
 		"upgrade_ok": stat_upgrade_ok.duplicate(),
+		"board_ticks": stat_board_ticks,
+		"board_full": stat_board_full,
+		"board_cmds": stat_board_cmds,
+		"board_fail": stat_board_fail.duplicate(),
 		"relief_ticks": stat_relief_ticks,
 		"relief_full": stat_relief_full,
 		"relief_cmds": stat_relief_cmds,
@@ -1617,7 +1810,11 @@ func _produce_gate_unlock(unit_id: int, _cfg: Dictionary) -> String:
 
 
 func _produce_gate_cost(unit_id: int, _cfg: Dictionary) -> String:
-	# 所有生产入口统一走 can_afford，确保升时代/科技攒的预算不会被某个直接调用绕过。
+	# 所有生产入口统一走 can_afford 与收银台预算。
+	var _pcfg: Dictionary = EntityDatabase.get_config(unit_id)
+	var _pcost: Dictionary = _pcfg.get("cost", {})
+	if _treasury != null and not _treasury_kind_allows(_spend_kind_for_unit(int(unit_id)), _pcost):
+		return "budget"
 	if can_afford(unit_id):
 		return ""
 	# 区分"资源不够"与"资源够但被升级预算预留"，面板上要能看出差别。
@@ -1796,6 +1993,11 @@ func _bridge_wood_reserve() -> int:
 # 因为梯子本来就要贴着敌方城墙造；改为要求附近有己方野战部队掩护，
 # 并且必须通过 RTSBattleManager 的裸露敌墙校验。
 func build_ladder(pos: Vector3) -> bool:
+	if _treasury != null:
+		var _lcfg: Dictionary = EntityDatabase.get_config(8)
+		var _lcost: Dictionary = _lcfg.get("cost", {})
+		if not _treasury_kind_allows("build", _lcost):
+			return false
 	var cfg = EntityDatabase.get_config(8)
 	if not cfg:
 		return false
@@ -2300,7 +2502,10 @@ func _build_gate_reserve(c: Dictionary) -> String:
 
 
 func _build_gate_deduct(c: Dictionary) -> String:
+	if _treasury != null and not _treasury_kind_allows("build", c["cost"]):
+		return "预算不足：建筑桶"
 	if _deduct_resources(c["cost"]):
+		_treasury_commit("build", c["cost"])
 		return ""
 	_release_build_builder(c, "cost")
 	return "资源不足"
@@ -2385,8 +2590,11 @@ func _find_upgrade_target(building_id: int):
 
 func _commit_upgrade(entity, building_id: int) -> bool:
 	var _up_cost: Dictionary = entity.get_upgrade_cost() if entity.has_method("get_upgrade_cost") else {}
+	if _treasury != null and not _treasury_kind_allows("build", _up_cost):
+		return false
 	if not entity.perform_upgrade(battle):
 		return false
+	_treasury_commit("build", _up_cost)
 	_record_spend("upgrade:%d" % int(building_id), _up_cost)
 	stat_upgrade_ok[int(building_id)] = int(stat_upgrade_ok.get(int(building_id), 0)) + 1
 	var cfg := EntityDatabase.get_config(building_id)
@@ -2577,6 +2785,8 @@ func _ready():
 	if not InputSource.use_mobile_ui():
 		_create_debug_panel()
 	# A6 收尾：上下文先于模块创建，模块可在构造时即拿到只读视图。
+	_treasury = AITreasuryScript.new()
+	_board = AITaskBoardScript.new()
 	_context = AIContextScript.new()
 	_defense = AIDefenseScript.new(_context)
 	_water_crossing = AIWaterCrossingScript.new(self)
@@ -2651,7 +2861,7 @@ func _ai_simulation_tick(delta):
 	_update_economy_metrics(delta)
 	_tick_production(delta)
 	_tick_military_upgrade(delta)
-	_tick_pressure_relief(delta)
+	_tick_task_board(delta)
 	# P3.3（重做第一步）：时钟按帧推进，due() 才能拿到帧级精度；
 	# 之前只在决策轮 step 0 推进一次，短周期计时器会被压成"每轮一触发"。
 	if _ai_clock != null:
@@ -2788,6 +2998,8 @@ const RESEARCH_PRIORITY: Array = [
 # 当前是否应该为下一次时代升级锁资源。
 # 返回空字典 = 不预留；返回 {资源: 数量} = 在付款后必须仍保留这些资源。
 func _research_age_reserve_cost() -> Dictionary:
+	# 新框架：预留统一由 AITreasury 的焦点任务负责，这里恒为空。
+	return {}
 	var stamp := SimTime.frame()
 	if stamp == _research_age_reserve_stamp:
 		return _research_age_reserve_value
@@ -2822,6 +3034,8 @@ func _castle_rush_target_level() -> int:
 	return lv
 
 func _castle_reserve_cost() -> Dictionary:
+	# 新框架：主城升级由任务板排序，不再单独预留。
+	return {}
 	if _relief_in_progress:
 		return {}
 	var stamp := SimTime.frame()
@@ -2868,6 +3082,8 @@ func _castle_stone_guard() -> int:
 const CASTLE_STONE_PRIORITY_SECONDS: float = 150.0
 
 func _castle_guard_blocks(cost: Dictionary, building_id: int) -> bool:
+	# 新框架：石头不再单独护栏（任务板用焦点任务保证优先度）。
+	return false
 	if _relief_in_progress:
 		return false
 	if int(building_id) in [20, 28]:
@@ -4323,7 +4539,8 @@ func _military_budget_cost() -> Dictionary:
 	return cfg.get("cost", {})
 
 func _military_budget_blocks(cost: Dictionary, building_id: int) -> bool:
-	# 泄压模式下不锁军事预算：否则"资源过半却付不起"会成为泄压的主阻塞。
+	# 新框架：军事建筑不再单独锁预算（任务板统一排序）。
+	return false
 	if _relief_in_progress:
 		return false
 	if _military_target_id < 0:
@@ -4391,6 +4608,8 @@ var _military_upgrade_timer: float = 0.0
 const MILITARY_UPGRADE_TARGETS: Dictionary = {29: 4, 21: 3, 24: 3, 54: 2, 42: 2}
 
 func _tick_military_upgrade(delta: float) -> void:
+	# 新框架：军事建筑升级统一由任务板负责。
+	return
 	if battle == null:
 		return
 	_military_upgrade_timer -= delta
@@ -6619,6 +6838,8 @@ func _owner_resource_ratio(owner: int, rk: String) -> float:
 # 3v3 快速模式里 5 个 AI 抢资源，会出现“石头 1800/1800、城墙等级仍 1”的
 # 情况；以前泄压先造仓库，只是把上限从 1800 抬到 2300，石头依然不花。
 func _spend_surplus_stone_on_walls() -> bool:
+	# 新框架：城墙升级/加建由任务板负责（配额 20）。
+	return false
 	if battle == null or _resource_ratio("stone") < 0.80:
 		return false
 	var castle = get_peer_castle(my_peer_id)
@@ -6762,6 +6983,7 @@ func _relief_build_once() -> bool:
 
 # ② 升级等级最低的建筑（按优先级分组；同组内选当前等级最低的）
 func _relief_upgrade_once() -> bool:
+	return false
 	for grp in RELIEF_UPGRADE_GROUPS:
 		var best = null
 		var best_lv: int = 99
@@ -6822,6 +7044,8 @@ func _relief_train_once() -> bool:
 
 # 每秒节拍：最多尝试 RELIEF_MAX_ATTEMPTS 次，凑满 3 条成功指令
 func _tick_pressure_relief(delta: float) -> void:
+	# 新框架：泄压被任务板取代（保留函数仅作参考）。
+	return
 	if battle == null:
 		return
 	_pressure_relief_timer -= delta
@@ -6925,6 +7149,8 @@ func _can_pay_with_reserves(cost: Dictionary, building_id: int = -1) -> bool:
 # 泄压时不要只盯着 wanted_buildings：民居、塔等建筑继续升级
 # 也能把石/木/金吃掉，并带来人口/防御收益（仓库只抬上限，跳过）。
 func _upgrade_any_affordable_building() -> bool:
+	# 新框架：任意升级由任务板统一执行。
+	return false
 	for entity in _cached_buildings():
 		if not (entity is Building) or not is_instance_valid(entity) or entity.health <= 0:
 			continue

@@ -1661,6 +1661,8 @@ func _find_transport_shipyard() -> Building:
 	return null
 
 func _ensure_transport_tech():
+	# 新框架：船坞升级由 AI 任务板统一执行。
+	return
 	var sy = _find_transport_shipyard()
 	if not is_instance_valid(sy):
 		return
