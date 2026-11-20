@@ -301,7 +301,7 @@ func _task_raw_affordable(t: Dictionary) -> bool:
 
 func _board_lock_focus(t: Dictionary) -> void:
 	_board_focus_task = t.duplicate()
-	_board_focus_until = float(battle.game_time) + 2.0
+	_board_focus_until = float(battle.game_time) + 0.8
 	var kind: String = String(t.get("kind", "build"))
 	var tk: String = "build"
 	if kind == "train":
@@ -794,6 +794,14 @@ func _treasury_sync() -> void:
 # 生成任务：建造（配额内未建）/ 升级（每类最低级）/ 训练（兵力曲线）/ 修理
 func _board_refresh() -> void:
 	_board.clear()
+	# 0) 农民经济优先：农民不足 25 时，缺口越大任务越优先（最高 120，超过主城）
+	var worker_target: int = 25
+	var worker_now: int = count_unit(10)
+	if worker_now < worker_target and _can_produce_unit(10):
+		var wdeficit: float = float(worker_target - worker_now) / float(worker_target)
+		var wweight: float = 90.0 + 30.0 * clampf(wdeficit, 0.0, 1.0)
+		var wcfg: Dictionary = EntityDatabase.get_config(10)
+		_board.add("train", 10, wcfg.get("cost", {}), wweight, 1.0)
 	# 1) 建造
 	for bid in BOARD_QUOTA.keys():
 		if count_building(int(bid)) >= int(BOARD_QUOTA[bid]):
