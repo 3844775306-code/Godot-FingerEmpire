@@ -1805,6 +1805,7 @@ func build_stats() -> Dictionary:
 		"board_cmds": stat_board_cmds,
 		"board_fail": stat_board_fail.duplicate(),
 		"board_afford_skip": stat_board_afford_skip,
+		"team_share": stat_team_share,
 		"relief_ticks": stat_relief_ticks,
 		"relief_full": stat_relief_full,
 		"relief_cmds": stat_relief_cmds,
@@ -2946,6 +2947,7 @@ func _ai_simulation_tick(delta):
 	_tick_production(delta)
 	_tick_military_upgrade(delta)
 	_tick_task_board(delta)
+	_tick_team_share(delta)
 	# P3.3（重做第一步）：时钟按帧推进，due() 才能拿到帧级精度；
 	# 之前只在决策轮 step 0 推进一次，短周期计时器会被压成"每轮一触发"。
 	if _ai_clock != null:
@@ -6796,7 +6798,74 @@ func _process_line_upgrade():
 # 3v3/2v2 同队 AI 各自独立资源：石头富余且自己的墙已经花不出去时，
 # 转一部分给同队石头最缺的 AI。没有这一步，3v3 快速模式会长期出现
 # “一个 AI 石头满仓、另一个 AI 连第一段墙都造不起”的两极分化。
+# ═══ 队友资源平衡：给长期短缺某种资源的队友进贡 ═══
+var _team_share_timer: float = 0.0
+var _ally_short: Dictionary = {}
+var stat_team_share: int = 0
+const TEAM_SHARE_INTERVAL: float = 5.0
+const TEAM_SHARE_SHORT_RATIO: float = 0.20
+const TEAM_SHARE_SHORT_SECONDS: float = 6.0
+const TEAM_SHARE_SURPLUS_RATIO: float = 0.50
+const TEAM_SHARE_MAX_AMOUNT: int = 150
+
+func _tick_team_share(delta: float) -> void:
+	if battle == null or not battle.has_method("tribute_resources"):
+		return
+	_team_share_timer -= delta
+	if _team_share_timer > 0.0:
+		return
+	_team_share_timer = TEAM_SHARE_INTERVAL
+	_share_resources_with_team()
+
+func _share_resources_with_team() -> void:
+	if battle == null or not battle.has_method("get_team_of_owner"):
+		return
+	var my_res: Dictionary = _get_resources()
+	var my_lim: Dictionary = _get_limits()
+	var ids: Array = []
+	var ai_res = battle.get("ai_resources")
+	if ai_res is Dictionary:
+		for pid in ai_res.keys():
+			ids.append(int(pid))
+	var player_pid: int = int(battle.get("player_owner_id")) if battle.get("player_owner_id") != null else -1
+	if player_pid >= 0:
+		ids.append(player_pid)
+	var sent_this_round: int = 0
+	for pid in ids:
+		if pid == my_peer_id or pid < 0:
+			continue
+		if int(battle.get_team_of_owner(pid)) != my_team:
+			continue
+		var ar: Dictionary = battle.get_resources_for(pid)
+		var al: Dictionary = battle.get_limits_for(pid)
+		if ar.is_empty():
+			continue
+		var shorts: Dictionary = _ally_short.get(pid, {})
+		for rk in ["gold", "wood", "stone", "food", "oil"]:
+			var lim: float = maxf(float(al.get(rk, 500)), 1.0)
+			var is_short: bool = float(ar.get(rk, 0)) < lim * TEAM_SHARE_SHORT_RATIO
+			var t: float = float(shorts.get(rk, 0.0))
+			t = (t + TEAM_SHARE_INTERVAL) if is_short else 0.0
+			shorts[rk] = t
+			if t < TEAM_SHARE_SHORT_SECONDS or sent_this_round >= 2:
+				continue
+			var surplus: float = float(my_res.get(rk, 0)) - float(my_lim.get(rk, 500)) * TEAM_SHARE_SURPLUS_RATIO
+			if surplus < 80.0:
+				continue
+			var amt: int = int(minf(surplus, float(TEAM_SHARE_MAX_AMOUNT)))
+			if amt <= 0:
+				continue
+			var r: Dictionary = battle.tribute_resources(my_peer_id, pid, rk, amt)
+			if bool(r.get("ok", false)):
+				sent_this_round += 1
+				stat_team_share += 1
+				shorts[rk] = 0.0
+				_log_ai_command("进贡", "%s -> 队友%s ×%d" % [rk, str(pid), amt], "team.share")
+		_ally_short[pid] = shorts
+
 func _share_surplus_stone_with_ally() -> bool:
+	# 新框架：石头也由 _share_resources_with_team 统一平衡，这里停用。
+	return false
 	if battle == null or GameSettings.ai_mode < 2:
 		return false
 	if _resource_ratio("stone") < 0.95:
@@ -8597,7 +8666,7 @@ func update_debug_label():
 		if not _board_focus_task.is_empty():
 			_focus = "%s#%d" % [String(_board_focus_task.get("kind", "")), int(_board_focus_task.get("target", 0))]
 		_eco_rtl.text += "\n[color=#c9a7ff]🧩 任务板 节拍%d 成功%d 达标%d ｜ 焦点:%s ｜ 失败:%s[/color]" % [
-			stat_board_ticks, stat_board_cmds, stat_board_full, _focus, _fa]
+			stat_board_ticks, stat_board_cmds, stat_board_full, _focus, _fa] + " ｜ 进贡%d" % stat_team_share
 
 	var mil_units = [[11,"步"],[12,"弓"],[13,"战船"],[15,"骑"],[16,"炮"],[17,"投石"],[18,"攻城"],[19,"侦察"],
 		[30,"狂战"],[31,"长弓"],[32,"法骑"],[33,"木牛"],[34,"象骑"],[35,"长枪"],[36,"重步"],[37,"重弓"],[38,"重骑"],[39,"炮艇"],[40,"爆破"],
