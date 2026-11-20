@@ -6780,7 +6780,9 @@ func _relief_train_once() -> bool:
 			continue
 		if produce_unit(int(c[1]), "military.pressure_relief"):
 			return true
-		last = "train_cap_or_queue"
+		# 用 produce_unit 的真实拒绝码定位（type_cap/no_queue/locked/cap/reserved）
+		var _rj: String = _last_produce_reject
+		last = "train_" + (_rj if _rj != "" else "unknown")
 	_relief_reason = last
 	return false
 
