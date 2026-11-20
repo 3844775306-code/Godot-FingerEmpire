@@ -2036,6 +2036,9 @@ func get_four_castle_positions() -> Array:
 	if _use_preset_layout():
 		_cached_four_castle_positions = _preset_team_points(2)
 		return _cached_four_castle_positions
+	# 多人 2v2：默认环状交错（队友不再相邻）
+	_cached_four_castle_positions = _ring_team_positions(2)
+	return _cached_four_castle_positions
 	var size = _get_map_size()
 	var half = size / 2.0
 	var margin = 10
@@ -2052,12 +2055,34 @@ func get_four_castle_positions() -> Array:
 	return _cached_four_castle_positions
 
 # 3v3 六城堡选址：每边 3 个，沿南北两侧三分分布，返回 [blue1, blue2, blue3, red1, red2, red3]
+# 多人模式环状交错布局：两队各 k 人，交替分布在一个圆周上，
+# 队友彼此间隔 360/k 度（不再相邻），避免全队挤在同一角、资源竞争过重。
+func _ring_team_positions(k: int) -> Array:
+	var size: int = int(_get_map_size())
+	var half: float = float(size) / 2.0
+	var radius: float = float(size) * 0.32
+	var ps: int = 5
+	var out: Array = []
+	for team in range(2):
+		for i in range(k):
+			var ang: float = TAU * float(i) / float(k) + PI * float(team) / float(k)
+			var cx: float = half + cos(ang) * radius
+			var cy: float = half + sin(ang) * radius
+			var p: Vector3 = _find_flat_plain(int(cx) - ps, int(cy) - ps, int(cx) + ps, int(cy) + ps, ps)
+			if p == Vector3.ZERO:
+				p = grid_to_world(clampf(cx, 10.0, float(size) - 10.0), clampf(cy, 10.0, float(size) - 10.0))
+			out.append(p)
+	return out
+
 func get_six_castle_positions() -> Array:
 	if not _cached_six_castle_positions.is_empty():
 		return _cached_six_castle_positions
 	if _use_preset_layout():
 		_cached_six_castle_positions = _preset_team_points(3)
 		return _cached_six_castle_positions
+	# 多人 3v3：默认环状交错，队友不再相邻（玩家反馈要求）
+	_cached_six_castle_positions = _ring_team_positions(3)
+	return _cached_six_castle_positions
 	var size = _get_map_size()
 	var half = size / 2.0
 	var third = size / 3.0

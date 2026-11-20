@@ -8584,6 +8584,20 @@ func update_debug_label():
 			float(we.get("travel_rate", 0.0)) * 100.0,
 			float(we.get("stuck_rate", 0.0)) * 100.0]
 	if _eco_title: _eco_title.text = "[color=#7cc4ff]▸ 💰 经济 %d[/color]" % eco_total
+	# 任务板决策情况：节拍/成功/达标、当前焦点任务、失败原因 Top3
+	if _board != null:
+		var _topf: Array = []
+		for _k in stat_board_fail.keys():
+			_topf.append([int(stat_board_fail[_k]), String(_k)])
+		_topf.sort_custom(func(x, y): return int(x[0]) > int(y[0]))
+		var _fa: String = ""
+		for _i in range(mini(3, _topf.size())):
+			_fa += " %s×%d" % [_topf[_i][1], _topf[_i][0]]
+		var _focus: String = "无"
+		if not _board_focus_task.is_empty():
+			_focus = "%s#%d" % [String(_board_focus_task.get("kind", "")), int(_board_focus_task.get("target", 0))]
+		_eco_rtl.text += "\n[color=#c9a7ff]🧩 任务板 节拍%d 成功%d 达标%d ｜ 焦点:%s ｜ 失败:%s[/color]" % [
+			stat_board_ticks, stat_board_cmds, stat_board_full, _focus, _fa]
 
 	var mil_units = [[11,"步"],[12,"弓"],[13,"战船"],[15,"骑"],[16,"炮"],[17,"投石"],[18,"攻城"],[19,"侦察"],
 		[30,"狂战"],[31,"长弓"],[32,"法骑"],[33,"木牛"],[34,"象骑"],[35,"长枪"],[36,"重步"],[37,"重弓"],[38,"重骑"],[39,"炮艇"],[40,"爆破"],
