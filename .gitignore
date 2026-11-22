@@ -48,3 +48,20 @@ tools/mobile_console/token.txt
 
 # AI 决策链路追踪产物（本地调试用）
 docs/ai-analysis/trace/*.jsonl
+
+# ===== AI 测试原始数据（只保留 docs/ai-analysis/*.md 设计文档）=====
+/docs/ai-analysis/*/
+/docs/ai-analysis/*.csv
+/docs/ai-analysis/*.json
+/docs/ai-analysis/*.import
+/docs/ai-analysis/*.translation
+
+# ===== 临时提交说明 / 补丁文件 =====
+_commit_msg_*.txt
+*.patch
+
+# ===== 其它导出残留 =====
+*.apk
+*.apk.idsig
+/units_data.csv
+/units_data.csv.import

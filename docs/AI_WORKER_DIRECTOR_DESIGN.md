@@ -1,5 +1,7 @@
 # AI 农民调度重构设计（WorkerDirector）
 
+> 说明：测试原始数据（CSV/JSON/图表）已于 2026-11-23 清理，不再随仓库分发；本文保留结论文档。
+
 > 目标：把现在散落在 `AI.gd`、`AIDefense.gd`、`AIWaterCrossing.gd`、`RTSBattleManager.gd`
 > 里的补农、采集、逃跑、建造、修理、打猎逻辑，收敛成
 > **一个调度器 + 一张需求表 + 一套角色租约**。

@@ -1,5 +1,7 @@
 # AI 建造 / 升级 / 生产 —— 全量逻辑与执行条件
 
+> 说明：测试原始数据（CSV/JSON/图表）已于 2026-11-23 清理，不再随仓库分发；本文保留结论文档。
+
 > 基线：v4.2.9（2026-11-19）。行号对应当前 `scripts/ai/AI.gd`（7288 行）、`scripts/ai/AIDefense.gd`（3881 行）、`scripts/ai/AIWorkerDirector.gd`、`scripts/ai/AILadderSiege.gd`、`scripts/ai/AIWaterCrossing.gd`。
 > 本文只写代码里真实存在的判断。标注 **（已核实）** 的条目本人逐行读过；标注 **（子代理复核）** 的条目为并行只读分析结果，未逐行复核。
 > 相关：[AI架构总设计.md](AI架构总设计.md)（分层与硬规则）、[AI架构分析.md](AI架构分析.md)。

@@ -1,5 +1,7 @@
 # AI 正常模式 3v3 生产/建造诊断报告（v4.3.5）
 
+> 说明：测试原始数据（CSV/JSON/图表）已于 2026-11-23 清理，不再随仓库分发；本文保留结论文档。
+
 > 数据：正常资源（**不带** `--rich` / `--testmode`），`--seeds=777,999,12345 --minutes=5 --time-scale=16 --mode=3v3 --diff=NORMAL --prog=classic --fast=1`。
 > 18 个 AI（3 局 × 6），每 20 秒采样；脚本错误 0。数据目录：[normal3v3](ai-analysis/normal3v3/)
 

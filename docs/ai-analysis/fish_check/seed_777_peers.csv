@@ -1,6 +1,0 @@
-seed,t,peer,team,phase,land,field,workers,queued_workers,builders,train_block,threat,posture,rings,src_usec,src_mismatch,gold,wood,stone,food,buildings,buildings_under,queued_units,houses,barracks,walls,towers,queued_army,wg,wwo,ws,wf,idle_workers,hunters,role_gather,role_builder,role_hunt,role_hauler,reb_count,reb_moved,qg,qwo,qs,qf,cg,cwo,cs,cf,econ_overflow,econ_tension,econ_conv,econ_gather,oil,boats
-777,60,-1,0,1,2,0,15,0,5,at_target,0,0,0,117.825,0,190,460,16,590,11,7,1,10,3,2,1,1,2,0,3,0,0,0,8,5,0,2,3,2,3,1,6,1,4,1,9,1,8,0.600,34.226,55.243,0,0
-777,121,-1,0,1,5,1,15,0,4,at_target,0,0,1,149.890,0,232,175,121,716,18,6,4,10,5,2,3,0,2,2,3,0,0,0,8,5,0,2,6,2,2,2,4,0,4,3,4,1,478,0.340,20.323,44.681,0,0
-777,180,-1,0,1,9,7,15,0,2,at_target,0,0,1,171.240,0,16,945,883,692,20,5,0,10,5,2,3,0,3,3,1,0,0,0,8,5,0,2,9,2,3,1,2,1,6,4,1,1,478,0.528,14.840,38.250,62,2
-777,240,-1,0,2,15,14,15,0,2,at_target,0,0,1,187.167,0,310,831,331,167,22,6,2,10,5,4,4,2,3,0,0,0,0,2,3,6,2,4,11,2,3,1,2,2,8,1,2,2,478,0.612,11.645,27.975,72,2
-777,300,-1,0,2,23,19,15,0,1,at_target,0,0,1,205.819,0,10,277,49,509,26,4,1,10,5,4,4,1,0,1,0,5,0,0,6,4,0,5,14,2,2,0,1,5,2,1,1,6,478,0.684,11.037,23.080,402,2

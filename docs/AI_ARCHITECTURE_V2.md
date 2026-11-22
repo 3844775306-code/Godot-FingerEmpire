@@ -1,5 +1,7 @@
 # AI 架构 v2 设计提案（草案，待拍板）
 
+> 说明：测试原始数据（CSV/JSON/图表）已于 2026-11-23 清理，不再随仓库分发；本文保留结论文档。
+
 > 基线：HEAD `bf2aeba`（AI 约 13,860 行；防御 5 阶段、农民 6 阶段、军队 3/4 步已落地）
 > 依据：[AI 架构分析](AI架构分析.md) 第 5 章 + 作者施工图 [AI_ARMY_DISPATCH_DESIGN.md](AI_ARMY_DISPATCH_DESIGN.md)、[AI_WORKER_DIRECTOR_DESIGN.md](AI_WORKER_DIRECTOR_DESIGN.md)
 > 定位：**重构而非重写**——保留已验证的行为与数据口径，把已经出现的正确模式（账本/租约/需求表/影子迁移）提升为全局骨架。
