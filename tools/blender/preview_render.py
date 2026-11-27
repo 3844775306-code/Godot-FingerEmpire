@@ -109,6 +109,48 @@ def import_glb(path):
     return objects
 
 
+TEAM_COLORS = {
+    "old": (0.20, 0.58, 1.00),
+    "new": (1.00, 0.30, 0.16),
+    "new2": (0.25, 0.85, 0.40),
+    "new3": (0.55, 0.32, 0.92),
+    "new4": (1.00, 0.66, 0.10),
+}
+
+
+def tint_team_materials(objects, color):
+    """把 team_* 材质乘上阵营色，和游戏内 ClientRenderer 的染色方式一致。"""
+    col = (color[0], color[1], color[2], 1.0)
+    for obj in objects:
+        if obj.type != "MESH":
+            continue
+        for slot in obj.material_slots:
+            mat = slot.material
+            if mat is None or "team" not in (mat.name or "").lower():
+                continue
+            m = mat.copy()
+            nt = m.node_tree
+            bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if bsdf is None:
+                continue
+            sock = bsdf.inputs.get("Base Color")
+            if sock is None:
+                continue
+            link = next((l for l in nt.links if l.to_socket == sock), None)
+            if link is None:
+                sock.default_value = col
+            else:
+                src = link.from_socket
+                nt.links.remove(link)
+                mix = nt.nodes.new("ShaderNodeMixRGB")
+                mix.blend_type = "MULTIPLY"
+                mix.inputs["Fac"].default_value = 1.0
+                mix.inputs["Color2"].default_value = col
+                nt.links.new(src, mix.inputs["Color1"])
+                nt.links.new(mix.outputs["Color"], sock)
+            slot.material = m
+
+
 def world_bbox(objects):
     lo = Vector((1e9, 1e9, 1e9))
     hi = Vector((-1e9, -1e9, -1e9))
@@ -240,6 +282,7 @@ def main():
     # 第一批合影
     old_objs = group_objs.get("old", [])
     if old_objs:
+        tint_team_materials(old_objs, TEAM_COLORS["old"])
         hide_only(old_objs)
         scene.render.resolution_x = 1680
         scene.render.resolution_y = 960
@@ -285,6 +328,7 @@ def main():
         objs = group_objs.get(group, [])
         if not objs:
             return
+        tint_team_materials(objs, TEAM_COLORS.get(group, (0.20, 0.58, 1.00)))
         pts = bbox_points(objs)
         lo = Vector([min(p[i] for p in pts) for i in range(3)])
         hi = Vector([max(p[i] for p in pts) for i in range(3)])
@@ -311,6 +355,42 @@ def main():
                  direction=(0.45, -1.0, 0.42), margin=1.10, lens=76.0)
     render_group("new4", "preview-medieval-new4.png",
                  direction=(0.45, -1.0, 0.40), margin=1.10, lens=70.0)
+
+    # 阵营主色对比图：同一栋兵营 × 6 种阵营色
+    demo_colors = [
+        (1.00, 0.20, 0.10), (0.20, 0.60, 1.00), (1.00, 0.65, 0.00),
+        (0.50, 0.30, 0.90), (0.20, 0.85, 0.40), (0.00, 0.85, 0.85),
+    ]
+    demo_glb = os.path.join(glbdir, "兵营.glb")
+    if group_filter is None and os.path.exists(demo_glb):
+        hide_only([])
+        demo_objs = []
+        for i, col in enumerate(demo_colors):
+            objs = import_glb(demo_glb)
+            root = bpy.data.objects.new("team_demo_%d" % i, None)
+            bpy.context.collection.objects.link(root)
+            root.location = ((i - 2.5) * 9.5, 30.0, 0.0)
+            for ob in objs:
+                ob.parent = root
+            bpy.context.view_layer.update()
+            tint_team_materials(objs, col)
+            demo_objs.extend(objs)
+        pts = bbox_points(demo_objs)
+        lo = Vector([min(q[i] for q in pts) for i in range(3)])
+        hi = Vector([max(q[i] for q in pts) for i in range(3)])
+        target = Vector(((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, 2.4))
+        delta = target - light_target
+        for light in lights:
+            light.location = light.location + delta
+            look_at(light, target)
+        scene.render.resolution_x = 1680
+        scene.render.resolution_y = 800
+        cam.data.lens = 58.0
+        frame_camera(cam, scene, pts, direction=(0.30, -1.0, 0.32), margin=1.08)
+        demo_path = os.path.join(outdir, "preview-team-colors.png")
+        scene.render.filepath = demo_path
+        bpy.ops.render.render(write_still=True)
+        print("[preview] rendered %s" % demo_path)
 
     for o in loaded:
         o.hide_render = False

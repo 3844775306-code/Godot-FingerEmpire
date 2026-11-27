@@ -1404,6 +1404,19 @@ func _refresh_client_damage_visual(node: Node3D, info: Dictionary) -> void:
 	elif entity_type == 0:
 		EntityDamageVisual.update_resource(node, ratio)
 
+# 手绘风建筑把屋顶、旗帜做成 team_* 材质：这类材质在运行时全额染成阵营色，
+# 俯视时一眼就能分清归属；其余材质只留一点阵营偏色，保留石墙/木纹等手绘质感。
+const TEAM_MATERIAL_HINT := "team_"
+
+func _is_team_material(mat: Material) -> bool:
+	if mat == null:
+		return false
+	if mat.resource_name.to_lower().contains(TEAM_MATERIAL_HINT):
+		return true
+	if "albedo_texture" in mat and mat.albedo_texture != null:
+		return mat.albedo_texture.resource_path.to_lower().contains(TEAM_MATERIAL_HINT)
+	return false
+
 func _apply_model_tint(node: Node, tint: Color):
 	for child in node.get_children():
 		if child is MeshInstance3D and child.mesh:
@@ -1414,7 +1427,10 @@ func _apply_model_tint(node: Node, tint: Color):
 					# 直接 new StandardMaterial3D 会丢掉这些贴图，模型看起来会变成扁平色块
 					var mat = src.duplicate()
 					if "albedo_color" in mat:
-						mat.albedo_color = src.albedo_color.lerp(tint, 0.5)
+						if _is_team_material(src):
+							mat.albedo_color = tint
+						else:
+							mat.albedo_color = src.albedo_color.lerp(tint, 0.10)
 					if "shading_mode" in mat:
 						mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 					child.set_surface_override_material(si, mat)
@@ -1465,7 +1481,10 @@ func _tint_preview(node: Node, color: Color):
 				var src = child.get_active_material(si)
 				if src and "albedo_color" in src:
 					var m = src.duplicate()
-					m.albedo_color = src.albedo_color.lerp(color, 0.5)
+					if _is_team_material(src):
+						m.albedo_color = color
+					else:
+						m.albedo_color = src.albedo_color.lerp(color, 0.35)
 					child.set_surface_override_material(si, m)
 		_tint_preview(child, color)
 

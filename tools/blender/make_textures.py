@@ -29,6 +29,9 @@ TEXTURE_SPECS = [
     ("stone_warm", (0.48, 0.44, 0.38), "stone"),
     ("brick", (0.52, 0.28, 0.22), "brick"),
     ("soil", (0.34, 0.24, 0.16), "plaster"),
+    ("crop", (0.55, 0.62, 0.26), "thatch"),
+    ("team_shingle", (0.88, 0.88, 0.86), "team_shingle"),
+    ("team_cloth", (0.90, 0.90, 0.88), "cloth"),
     ("wood", (0.38, 0.24, 0.13), "wood"),
     ("wood_dark", (0.22, 0.14, 0.08), "wood"),
     ("roof_slate", (0.23, 0.28, 0.35), "shingle"),
@@ -162,6 +165,35 @@ def tile_brick(size, color, rng):
     return paint_watercolor(np.clip(col, 0.0, 1.0), rng, 1.2)
 
 
+def tile_team_shingle(size, color, rng):
+    """阵营色屋瓦：中性底 + 灰阶瓦片明暗，运行时整体乘以阵营色。
+
+    底色调成接近白色，ClientRenderer 里对 team_* 材质做全额染色，
+    屋顶就会变成干净的阵营主色；瓦片明暗/笔触仍然保留。
+    """
+    img = base_field(size, color)
+    row_h = size // 8
+    width = size // 8
+    shade = np.zeros((size, size))
+    for r in range(8):
+        y0, y1 = r * row_h, (r + 1) * row_h
+        off = 0 if r % 2 == 0 else width // 2
+        for k in range(-1, 9):
+            x0 = off + k * width
+            idx = (np.arange(width) + x0) % size
+            val = 1.0 + float(rng.normal(0.0, 0.05))
+            shade[y0:y1, idx] = val
+            shade[y1 - 4:y1 - 1, idx] -= 0.13
+            shade[y0 + 1:y0 + 3, idx] += 0.08
+    grain = (fbm(size, 4, 4, rng) - 0.5) * 0.07
+    col = img * (shade + grain)[..., None]
+    return paint_watercolor(np.clip(col, 0.0, 1.0), rng, 0.6)
+
+
+def tile_crop_placeholder(size, color, rng):
+    return base_field(size, color)
+
+
 def tile_shingle(size, color, rng):
     img = base_field(size, color)
     row_h = size // 8
@@ -283,6 +315,7 @@ def tile_cloth(size, color, rng):
 PAINTERS = {
     "stone": tile_stone,
     "brick": tile_brick,
+    "team_shingle": tile_team_shingle,
     "shingle": tile_shingle,
     "wood": tile_wood,
     "thatch": tile_thatch,
