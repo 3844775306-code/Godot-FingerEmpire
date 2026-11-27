@@ -11,7 +11,7 @@ const CHARACTERS := [
 	"res://models/characters/character-female-b.glb",
 ]
 const NORMAL_MODELS := {
-	"castle": "res://models/hexagon/castle.glb",
+	"castle": "res://models/medieval/主城.glb",
 	"tree": "res://models/town/tree-high.glb",
 	"rock": "res://models/survival/rocks-sand-a.glb",
 	"flag": "res://models/castle/flag.glb",

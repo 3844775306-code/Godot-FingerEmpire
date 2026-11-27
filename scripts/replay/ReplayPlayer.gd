@@ -663,7 +663,7 @@ func _make_model(root: Node3D, d: Dictionary) -> Node3D:
 	var lv := int(d.get("lv", 1))
 	var model_path := String(d.get("mp", ""))
 	if model_path == "" and eid == 27 and bool(d.get("c", false)):
-		model_path = "res://models/castle/wall-corner.glb"
+		model_path = "res://models/medieval/城墙拐角.glb"
 	if model_path == "" or not ResourceLoader.exists(model_path):
 		model_path = RTSConfig.get_entity_model(eid, lv)
 	var model: Node3D = null

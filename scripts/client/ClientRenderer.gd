@@ -988,7 +988,7 @@ func _update_wall_orientation(wall_node: Node3D, info: Dictionary):
 	var old_is_corner = wall_node.has_meta("_wall_is_corner") and wall_node.get_meta("_wall_is_corner")
 	if is_corner != old_is_corner:
 		wall_node.set_meta("_wall_is_corner", is_corner)
-		var path = "res://models/castle/wall-corner.glb" if is_corner else "res://models/castle/wall.glb"
+		var path = "res://models/medieval/城墙拐角.glb" if is_corner else "res://models/medieval/城墙直段.glb"
 		if ResourceLoader.exists(path):
 			for child in wall_node.get_children():
 				if child is MeshInstance3D and child.name != "SelectionRing":

@@ -1,0 +1,76 @@
+# 中世纪建筑模型集（Blender 程序化生成 · 手绘风 · 已接入游戏）
+
+全部模型都是**用脚本在 Blender 里建出来的**，材质是脚本画的：每个材质一张无缝手绘贴图 + 顶点色（AO / 假光照 / 每面笔触差异）。文件名、模型节点名、文档统一使用 **EntityDatabase 里的正式建筑中文名**。
+
+**当前已接入游戏**：`RTSConfig.ENTITY_MODELS` 里 20~64 号建筑与 3 号农田全部指向本目录模型（见下方映射表）。
+
+## 游戏映射表
+
+| 实体 id | 游戏内名称 | 模型文件 | 备注 |
+|--------|-----------|----------|------|
+| 20 | 主城 | `主城.glb` | 主楼 + 四角塔 + 城垛 + 旗 |
+| 21 | 兵营 | `兵营.glb` | 双层山墙大厅 + 双开木门 |
+| 22 | 仓库 | `仓库.glb` | 石砌底层 + 木构上层 + 吊装梁 + 货物 |
+| 23 | 船坞 | `船坞.glb` | 木撑棚 + 滑道 + 在建船体 + 吊车 |
+| 24 | 攻城车间 | `攻城车间.glb` | 开敞车间 + 投石车半成品 + 砖炉 |
+| 25 | 箭塔 | `箭塔.glb` | 八角塔身 + 木挑台 + 红瓦锥顶 |
+| 26 | 炮塔 | `炮塔.glb` | 圆形石塔 + 炮眼炮管 + 顶部垛口 |
+| 27 | 城墙 | `城墙直段.glb` / `城墙拐角.glb` | 见下方「城墙接入注意」 |
+| 28 | 民居 | `民居.glb` | 半木结构 + 茅草顶 + 烟囱 |
+| 29 | 重装武器厂 | `重装武器厂.glb` | 双砖炉 + 双铁砧 + 长枪架 |
+| 41 | 瞭望塔 | `瞭望塔.glb` | 四柱木塔 + 平台护栏 + 茅草顶 + 梯子 |
+| 42 | 书院 | `书院.glb` | 拱券柱廊 + 木构二层 + 角塔 |
+| 52 | 集市 | `集市.glb` | 摊棚 + 红白条纹雨棚 + 货物 |
+| 53 | 城堡 | `城堡.glb` | 中央主楼 + 四角塔 + 幕墙 + 城门 |
+| 54 | 修道院 | `修道院.glb` | 中殿 + 钟塔 + 回廊 + 玫瑰窗 |
+| 64 | 炮台 | `炮台.glb` | 矮胸墙平台 + 炮车 + 炮弹堆 |
+| 3 | 农田 | `农田.glb` | 土垄 + 麦田 + 木栅 + 稻草人 |
+
+> 另有 10 个**暂未映射**的备选模型：`风车磨坊`、`礼拜堂`、`城门楼`、`水井`、`铁匠铺`、`马厩`、`粮仓`、`酒馆`、`面包房`、`织布坊`。这些在 EntityDatabase 里没有对应 id，可留作后续新增建筑或地图装饰。
+
+## 城墙接入注意（改了 3 个地方）
+
+1. 城墙模型路径在代码里是**硬编码**的（`RTSConfig` 只负责初始模型），改模型必须同步：
+   - `scripts/client/ClientRenderer.gd`（直墙/拐角切换）
+   - `scripts/entities/Building.gd`（连接关系变化时换模型）
+   - `scripts/scenes/RTSBattleManager.gd`（服务端生成）
+   - `scripts/replay/ReplayPlayer.gd`（回放）
+2. **朝向约定**：`城墙直段.glb` 长边沿 Godot Z 轴（`rotation.y=0` 时），拐角件两条臂沿 `+X` 与 `+Z`。`Building.gd` 里的拐角旋转表是按这个约定反推的（`-x-z →180°`、`+x-z →90°`、`+x+z →0°`、`-x+z →270°`），换模型时必须一起改。
+3. 废墟由 `WallRuinVisual` 基于当前城墙模型动态压扁+碎石，不需要额外废墟模型。
+
+## 预览图
+
+- `preview-medieval-set.png` — 第一批（主城/箭塔/民居/城墙）
+- `preview-medieval-new.png` — 第二批（兵营/风车磨坊/集市/礼拜堂/城门楼/水井）
+- `preview-medieval-new2.png` — 第三批（铁匠铺/马厩/粮仓/酒馆/面包房/织布坊）
+- `preview-medieval-new3.png` — 第四批 A（仓库/船坞/攻城车间/炮塔/重装武器厂/炮台）
+- `preview-medieval-new4.png` — 第四批 B（瞭望塔/书院/城堡/修道院/农田）
+- `preview-castle-keep.png` — 主城特写
+- `preview-walls.png` — 两个城墙模块
+- `medieval-set.blend` — 可编辑源文件（贴图已打包）
+- `previews.blend` — 预览渲染场景
+
+## 手绘风管线
+
+1. **贴图** `textures/*.png`（18 张 256px 无缝图案，`tools/blender/make_textures.py`）：石墙/红砖/土垄/屋瓦/茅草/木纹/布/金属/金箔
+2. **UV**：按面法线主平面投影，`世界坐标 / 1.7m` 直接当 UV（REPEAT 平铺）——大墙与垛口砖块物理尺寸一致
+3. **顶点色 `Col`**：BVH 半球射线算 AO + 每面随机明暗/冷暖 + 画出定向光
+4. 材质内贴图 × 顶点色相乘 → glTF `baseColorTexture × COLOR_0`
+
+## 约定
+
+- 原点在底面中心，Godot 里 y=0 落地；+Y 向上；单位米
+- 尺寸由 `RTSConfig.get_uniform_model_scale()` 按 `body_radius` 自动归一化（城墙用 `get_wall_model_scale` 分别按占地/高度缩放）
+- 顶点色若导入后没生效：材质面板勾 `Vertex Color → Use as Albedo`（贴图本身带手绘明暗，不勾也不难看）
+
+## 重新生成
+
+```powershell
+python tools/blender/make_textures.py --out models/medieval/textures --tile 256
+$blender = "C:\Users\18749\Documents\blender\blender-4.4.0-windows-x64\blender.exe"
+& $blender -b --factory-startup -P tools/blender/medieval_set.py -- --out models/medieval --preview models/medieval
+& $blender -b --factory-startup -P tools/blender/preview_render.py -- --glbdir models/medieval --out models/medieval
+# 只重渲某一组：--group old / new / new2 / new3 / new4
+```
+
+纯色老版本：给第 2 步加 `--flat`（`flat-source/` 里是最初 5 个纯色模型）。

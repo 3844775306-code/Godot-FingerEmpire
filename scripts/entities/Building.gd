@@ -128,16 +128,18 @@ func _building_simulation_tick(delta):
 		var is_corner = has_x and has_z  # 拐角：两轴各有一个邻居
 		if is_corner and not has_meta("_wall_is_corner"):
 			set_meta("_wall_is_corner", true)
-			_reload_wall_model(bm, "res://models/castle/wall-corner.glb")
+			_reload_wall_model(bm, "res://models/medieval/城墙拐角.glb")
 		elif not is_corner and has_meta("_wall_is_corner") and get_meta("_wall_is_corner"):
 			set_meta("_wall_is_corner", false)
-			_reload_wall_model(bm, "res://models/castle/wall.glb")
+			_reload_wall_model(bm, "res://models/medieval/城墙直段.glb")
 		# 朝向：直墙/拐角自动判定
+		# 模型约定：直墙长边沿 Z（rotation.y=0 时），拐角件的两条短臂沿 +X 与 +Z。
+		# 下面角度按“两条臂要覆盖哪两个邻居方向”反推，换模型时需一起改。
 		if is_corner:
-			if has_x_neg and has_z_neg: rotation.y = deg_to_rad(90 + 180)
-			elif has_x_pos and has_z_neg: rotation.y = deg_to_rad(180 + 180)
-			elif has_x_pos and has_z_pos: rotation.y = deg_to_rad(270 + 180)
-			elif has_x_neg and has_z_pos: rotation.y = deg_to_rad(0 + 180)
+			if has_x_neg and has_z_neg: rotation.y = deg_to_rad(180)
+			elif has_x_pos and has_z_neg: rotation.y = deg_to_rad(90)
+			elif has_x_pos and has_z_pos: rotation.y = deg_to_rad(0)
+			elif has_x_neg and has_z_pos: rotation.y = deg_to_rad(270)
 		elif has_x_neg or has_x_pos: rotation.y = deg_to_rad(90)
 		else: rotation.y = 0
 

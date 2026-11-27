@@ -102,28 +102,27 @@ static func get_player_color(peer_id: int) -> Color:
 	return COLOR_POOL[peer_id % COLOR_POOL.size()]
 
 const ENTITY_MODELS = {
-	# 建筑 (hexagon)
+	# 建筑（全部换成本次 Blender 手绘风模型，文件名与 EntityDatabase 的中文建筑名一致）
 	5: "res://models/town/cart.glb",
 	6: "res://models/town/cart-high.glb",
 	7: "res://models/forest/bridge.glb",
 	8: "res://models/forest/ladder.glb",
-	20: "res://models/hexagon/castle.glb",
-	21: "res://models/hexagon/barracks.glb",
-	22: "res://models/hexagon/unit-mill.glb",
-	23: "res://models/hexagon/shipyard.glb",
-	25: "res://models/hexagon/arrow-tower.glb",
-	27: "res://models/castle/wall.glb",
-	28: "res://models/hexagon/unit-mansion.glb",
-	41: "res://models/castle/tower.glb",
-	42: "res://models/hexagon/academy.glb",
-	52: "res://models/hexagon/market.glb",
-	53: "res://models/hexagon/building-walls.glb",
-	54: "res://models/hexagon/building-village.glb",
-	# 建筑 (castle)
-	26: "res://models/castle/tower-complete-large.glb",
-	# 建筑 (hexagon cabin)
-	24: "res://models/hexagon/building-cabin.glb",
-	29: "res://models/hexagon/building-cabin.glb",
+	20: "res://models/medieval/主城.glb",
+	21: "res://models/medieval/兵营.glb",
+	22: "res://models/medieval/仓库.glb",
+	23: "res://models/medieval/船坞.glb",
+	24: "res://models/medieval/攻城车间.glb",
+	25: "res://models/medieval/箭塔.glb",
+	26: "res://models/medieval/炮塔.glb",
+	27: "res://models/medieval/城墙直段.glb",
+	28: "res://models/medieval/民居.glb",
+	29: "res://models/medieval/重装武器厂.glb",
+	41: "res://models/medieval/瞭望塔.glb",
+	42: "res://models/medieval/书院.glb",
+	52: "res://models/medieval/集市.glb",
+	53: "res://models/medieval/城堡.glb",
+	54: "res://models/medieval/修道院.glb",
+	64: "res://models/medieval/炮台.glb",
 	# 军队
 	10: "",
 	11: "res://models/arena/soldier.glb",
@@ -152,14 +151,13 @@ const ENTITY_MODELS = {
 	39: "res://models/pirate/ship-large.glb",
 	9: "res://models/pirate/ship-wreck.glb",
 	40: "res://models/pirate/ship-small.glb",
-	64: "res://models/pirate/cannon.glb",
 	58: "res://models/castle/ballista.glb",
 	59: "res://models/castle/siege-trebuchet.glb",
 	# 商人/官员
 	43: "", 44: "", 45: "", 51: "",
 	46: "", 47: "", 48: "", 49: "", 50: "",
 	# 资源
-	3: "res://models/hexagon/farm.glb",
+	3: "res://models/medieval/农田.glb",
 	4: "res://models/hexagon/water-rocks.glb",
 	# 动物
 	60: "res://models/pets/animal-cow.glb",
@@ -368,7 +366,7 @@ static func get_rider_base_y(entity_id: int, body_radius: float, mount_top: floa
 const DEMOLISHED_MODELS = {
 	17: "res://models/castle/siege-catapult-demolished.glb",
 	18: "res://models/castle/siege-ram-demolished.glb",
-	# 27 城墙的废墟由 WallRuinVisual 基于当前 wall.glb / wall-corner.glb 生成，
+	# 27 城墙的废墟由 WallRuinVisual 基于当前 城墙直段.glb / 城墙拐角.glb 生成，
 	# 不再固定使用 bricks.glb，避免城墙换模型后废墟还是旧砖块。
 	58: "res://models/castle/siege-ballista-demolished.glb",
 	59: "res://models/castle/siege-trebuchet-demolished.glb",

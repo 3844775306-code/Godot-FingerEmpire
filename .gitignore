@@ -65,3 +65,10 @@ _commit_msg_*.txt
 *.apk.idsig
 /units_data.csv
 /units_data.csv.import
+
+# ===== 模型制作中间产物（只保留运行时需要的 GLB / 贴图 / 说明）=====
+models/medieval/*.blend
+models/medieval/*.blend1
+models/medieval/preview-*.png
+models/medieval/previews.blend
+models/medieval/flat-source/
