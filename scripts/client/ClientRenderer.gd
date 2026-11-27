@@ -1342,6 +1342,46 @@ func _refresh_client_construction_visual(node: Node3D, info: Dictionary) -> void
 		return
 	BuildingConstructionVisual.finish(node)
 
+# 建筑升级时替换成对应等级的模型变体；缩放/染色/特殊朝向与创建时保持一致。
+func _reload_building_model_for_level(node: Node3D, info: Dictionary, lv: int) -> void:
+	var eid := int(info.get("entity_id", 0))
+	var path := RTSConfig.get_entity_model(eid, lv)
+	if path == "" or not ResourceLoader.exists(path):
+		return
+	if node.has_meta("_level_model_path") and String(node.get_meta("_level_model_path")) == path:
+		node.set_meta("_model_level", lv)
+		return
+	var packed = load(path)
+	if packed == null:
+		return
+	var inst = packed.instantiate()
+	if inst == null:
+		return
+	var body_radius: float = float(info.get("body_radius", 1.0))
+	var aabb := _get_model_aabb(inst)
+	var scale_factor: float = RTSConfig.get_uniform_model_scale(eid, body_radius, aabb)
+	inst.scale = RTSConfig.get_model_scale_vector(eid, scale_factor)
+	if eid == 64:
+		# 炮台：与创建时一致的朝向与下沉
+		inst.rotation.y = deg_to_rad(-90)
+		inst.position.y -= aabb.size.y * scale_factor * 0.3
+	var ec: Color = _get_entity_color(info)
+	var lt := Color(0.5 + ec.r * 0.5, 0.5 + ec.g * 0.5, 0.5 + ec.b * 0.5)
+	_apply_model_tint(inst, lt)
+	var old_model = node.get_meta("_model_instance", null)
+	if is_instance_valid(old_model):
+		node.remove_child(old_model)
+		old_model.queue_free()
+	node.add_child(inst)
+	node.set_meta("_model_instance", inst)
+	node.set_meta("_model_level", lv)
+	node.set_meta("_level_model_path", path)
+	_ensure_model_shadows(inst)
+	if eid == 22:
+		WindmillAnimator.attach(inst)
+	# 等级旗帜/底座环按新模型包围盒重建
+	node.set_meta("_level_visual_level", -1)
+
 func _refresh_client_level_visual(node: Node3D, info: Dictionary) -> void:
 	if int(info.get("type", -1)) != 1:
 		return
@@ -1349,6 +1389,9 @@ func _refresh_client_level_visual(node: Node3D, info: Dictionary) -> void:
 		return
 	var lv := int(info.get("upgrade_level", 1))
 	node.set_meta("_upgrade_level", lv)
+	# 建筑等级变体：等级变化时把模型换成对应等级的那一套（Lv1 木构 ~ Lv5 大理石+金饰）
+	if int(node.get_meta("_model_level", -1)) != lv and float(info.get("build_timer", 0.0)) <= 0.0:
+		_reload_building_model_for_level(node, info, lv)
 	var visible := float(info.get("build_timer", 0.0)) <= 0.0
 	var team_color: Color = _get_entity_color(info)
 	# 等级变了要重建；中立废墟被占领后等级不变但队伍色变了，同样要重建，
@@ -1693,7 +1736,7 @@ func _create_entity_node(info: Dictionary) -> Node3D:
 	var mesh: MeshInstance3D
 	var eid = info.get("entity_id", 0)
 	# 尝试加载3D模型
-	var model_path = RTSConfig.get_entity_model(eid)
+	var model_path = RTSConfig.get_entity_model(eid, int(info.get("upgrade_level", 1)))
 	var loaded_model = null
 	if model_path != "" and ResourceLoader.exists(model_path):
 		var model_scene = load(model_path)
@@ -1733,6 +1776,8 @@ func _create_entity_node(info: Dictionary) -> Node3D:
 		# 炮塔/箭塔尺寸统一走 RTSConfig.ENTITY_MODEL_SCALE，避免联机端与服务端不一致
 		entity.add_child(loaded_model)
 		entity.set_meta("_model_instance", loaded_model)
+		entity.set_meta("_model_level", int(info.get("upgrade_level", 1)))
+		entity.set_meta("_level_model_path", model_path)
 		# 快照里的 body_radius 已经是服务端放大后的有效半径，模型按它缩放到目标尺寸即可。
 		# 这里不能再乘一次建筑放大 2 倍，否则客户端建筑会是服务端的 2 倍（配置的 4 倍）。
 		# 服务端对普通建筑放大后按包围盒重新贴地，客户端这里做同样的底部对齐。

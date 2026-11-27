@@ -28,6 +28,7 @@ from mathutils import Vector
 
 # 手绘模式：每个材质一张无缝贴图 + 顶点色（AO / 假光照 / 每面随机明暗）
 TEXTURES = {"enabled": False, "dir": "", "mats": {}}
+TIER = 3  # 当前生成的建筑等级（1~5），由 main() 循环设置
 UV_METERS = 1.7  # 一张 256px 贴图铺多少米，决定砖块/木纹的物理尺寸
 SHADOW_TINT = (0.76, 0.74, 0.83)  # 顶点色里的阴影色（偏冷，手绘习惯）
 
@@ -42,6 +43,7 @@ PALETTE = {
     "stone_light": (0.62, 0.59, 0.53),
     "stone_mid": (0.50, 0.47, 0.42),
     "stone_dark": (0.38, 0.35, 0.31),
+    "stone_alt": (0.56, 0.52, 0.46),
     # 木作
     "wood": (0.38, 0.24, 0.13),
     "wood_dark": (0.22, 0.14, 0.08),
@@ -58,17 +60,20 @@ PALETTE = {
     "crop": (0.55, 0.62, 0.26),
     "team_shingle": (0.88, 0.88, 0.86),
     "team_cloth": (0.90, 0.90, 0.88),
+    "white_stone": (0.76, 0.75, 0.71),
+    "marble": (0.86, 0.85, 0.82),
     "gold": (0.78, 0.58, 0.17),
     "banner_red": (0.58, 0.11, 0.10),
     "ground": (0.26, 0.27, 0.26),
 }
 
 ROUGH = {
-    "stone_light": 0.85, "stone_mid": 0.85, "stone_dark": 0.9,
+    "stone_light": 0.85, "stone_mid": 0.85, "stone_dark": 0.9, "stone_alt": 0.85,
     "wood": 0.8, "wood_dark": 0.8,
     "roof_slate": 0.6, "roof_red": 0.65, "thatch": 0.95,
     "plaster": 0.8, "window": 0.25, "metal": 0.35, "brick": 0.85, "soil": 0.95, "crop": 0.95,
-    "team_shingle": 0.75, "team_cloth": 0.9, "gold": 0.3,
+    "team_shingle": 0.75, "team_cloth": 0.9,
+    "white_stone": 0.8, "marble": 0.7, "gold": 0.3,
     "banner_red": 0.9, "ground": 0.95,
 }
 
@@ -76,8 +81,38 @@ METAL = {"metal": 0.7, "gold": 0.9}
 
 _mats = {}
 
+# 每个等级的建筑材料：Lv1 木构茅草 → Lv2 木石混构 → Lv3 石砌 → Lv4 精石 → Lv5 大理石+金饰。
+# 值只替换"建筑材料"，队伍色材质 team_* 一律不动，保证阵营主色不丢。
+TIER_MATERIAL_MAP = {
+    1: {
+        "stone_light": "wood", "stone_mid": "wood_dark", "stone_dark": "wood_dark",
+        "stone_alt": "wood", "stone_warm": "wood_dark", "plaster": "wood",
+        "brick": "wood_dark", "team_shingle": "thatch", "metal": "wood_dark",
+    },
+    2: {
+        "stone_light": "plaster", "stone_mid": "stone_dark", "stone_dark": "wood_dark",
+        "brick": "brick", "plaster": "plaster",
+    },
+    3: {},
+    4: {
+        "stone_light": "white_stone", "stone_mid": "white_stone",
+        "stone_dark": "stone_mid", "plaster": "stone_alt",
+        "stone_alt": "white_stone", "stone_warm": "white_stone",
+    },
+    5: {
+        "stone_light": "marble", "stone_mid": "marble", "stone_dark": "white_stone",
+        "plaster": "marble", "stone_alt": "marble", "stone_warm": "marble",
+        "wood": "wood_dark",
+    },
+}
+
+
+def _tier_material(name):
+    return TIER_MATERIAL_MAP.get(TIER, {}).get(name, name)
+
 
 def get_mat(name):
+    name = _tier_material(name)
     if TEXTURES["enabled"]:
         return _textured_mat(name)
     if name in _mats:
@@ -237,7 +272,9 @@ def _textured_mat(name):
     """每个材质：无缝贴图 × 顶点色（Col）。"""
     if name in TEXTURES["mats"]:
         return TEXTURES["mats"][name]
-    path = os.path.join(TEXTURES["dir"], name + ".png")
+    path = os.path.join(TEXTURES["dir"], name + ".jpg")
+    if not os.path.exists(path):
+        path = os.path.join(TEXTURES["dir"], name + ".png")
     if not os.path.exists(path):
         print("[medieval] 缺少贴图 %s，用纯色兜底" % path)
         return get_mat(name) if not TEXTURES["enabled"] else _fallback_mat(name)
@@ -399,6 +436,71 @@ def finish_handpainted_colors(obj):
     print("[medieval]   vertex colors: %d loops, ao avg=%.2f" % (len(mesh.loops), sum(ao) / len(ao)))
 
 
+def apply_tier_style(obj):
+    """给 Lv3+ 的建筑加结构件，让升级不只是换材质：
+    Lv3 石基座 + 转角扶壁；Lv4 四角小塔；Lv5 塔楼加高 + 金色饰带。
+    结构件都控制在原模型包围盒内，避免升级后整体尺寸被重新缩放。"""
+    if TIER < 3:
+        return obj
+    lo = Vector([min((obj.matrix_world @ Vector(c))[i] for c in obj.bound_box) for i in range(3)])
+    hi = Vector([max((obj.matrix_world @ Vector(c))[i] for c in obj.bound_box) for i in range(3)])
+    center = (lo + hi) / 2.0
+    size = hi - lo
+    prefix = obj.name + "_风格"
+    parts = []
+    if TIER >= 3:
+        parts.append(box(prefix + "_石基座", (center.x, center.y, lo.z + 0.09),
+                         (size.x * 1.04, size.z * 1.04, 0.18), "stone_dark", bevel=0.02))
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                parts.append(box(prefix + "_扶壁_%d%d" % (sx, sy),
+                                 (center.x + size.x * 0.44 * sx,
+                                  center.y + size.z * 0.44 * sy,
+                                  lo.z + size.y * 0.28),
+                                 (0.20, 0.20, size.y * 0.55), "stone_mid", bevel=0.015))
+    if TIER >= 4:
+        tower_h = size.y * (0.66 if TIER == 4 else 0.78)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                tx = center.x + size.x * 0.40 * sx
+                ty = center.y + size.z * 0.40 * sy
+                parts.append(cyl(prefix + "_角塔_%d%d" % (sx, sy),
+                                 (tx, ty, lo.z + tower_h * 0.5), 0.24, tower_h,
+                                 "stone_light", verts=8))
+                parts.append(cone(prefix + "_塔顶_%d%d" % (sx, sy),
+                                  (tx, ty, lo.z + tower_h + 0.30), 0.32, 0.60,
+                                  "team_shingle", verts=8))
+                if TIER >= 5:
+                    parts.append(box(prefix + "_塔尖_%d%d" % (sx, sy),
+                                     (tx, ty, lo.z + tower_h + 0.64), (0.10, 0.10, 0.20),
+                                     "gold", bevel=0.0))
+    if TIER >= 5:
+        band_z = lo.z + size.y * 0.22
+        parts.append(box(prefix + "_金带_x", (center.x, center.y + size.z / 2 * 0.985,
+                                              band_z), (size.x * 1.02, 0.06, 0.08), "gold",
+                         bevel=0.0))
+        parts.append(box(prefix + "_金带_x2", (center.x, center.y - size.z / 2 * 0.985,
+                                               band_z), (size.x * 1.02, 0.06, 0.08), "gold",
+                         bevel=0.0))
+        parts.append(box(prefix + "_金带_z", (center.x + size.x / 2 * 0.985, center.y,
+                                              band_z), (0.06, size.z * 1.02, 0.08), "gold",
+                         bevel=0.0))
+        parts.append(box(prefix + "_金带_z2", (center.x - size.x / 2 * 0.985, center.y,
+                                               band_z), (0.06, size.z * 1.02, 0.08), "gold",
+                         bevel=0.0))
+    if not parts:
+        return obj
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    for part in parts:
+        part.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.join()
+    bpy.context.scene.cursor.location = (0.0, 0.0, 0.0)
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+    return bpy.context.object
+
+
 def export_glb(obj, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
@@ -416,6 +518,7 @@ def export_glb(obj, path):
     )
     if TEXTURES["enabled"]:
         kwargs.update(
+            # 贴图源本身就是 JPEG，AUTO 会直接内嵌原始字节，避免重编码
             export_image_format="AUTO",
             export_vertex_color="ACTIVE",
             export_all_vertex_colors=False,
@@ -2093,7 +2196,7 @@ def load_textures(outdir):
     if not os.path.isdir(texdir):
         print("[medieval] 找不到 textures/，退回纯色模式（先跑 make_textures.py）")
         return False
-    pngs = [f for f in os.listdir(texdir) if f.lower().endswith(".png")]
+    pngs = [f for f in os.listdir(texdir) if f.lower().endswith((".jpg", ".png"))]
     if not pngs:
         print("[medieval] textures/ 是空的，退回纯色模式")
         return False
@@ -2152,12 +2255,25 @@ def main():
         ("农田", build_farm),
     ]
     objs = {}
+    no_tier = {"城墙直段", "城墙拐角", "农田"}
     for name, fn in builders:
-        obj = fn()
-        if TEXTURES["enabled"]:
-            finish_handpainted_colors(obj)
-        objs[obj.name] = obj
-        export_glb(obj, os.path.join(outdir, name + ".glb"))
+        default_obj = None
+        tier_range = (3,) if name in no_tier else range(1, 6)
+        for tier in tier_range:
+            globals()["TIER"] = tier
+            obj = fn()
+            obj = apply_tier_style(obj)
+            if TEXTURES["enabled"]:
+                finish_handpainted_colors(obj)
+            export_glb(obj, os.path.join(outdir, "%s_Lv%d.glb" % (name, tier)))
+            if tier == 3:
+                default_obj = obj
+            else:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        # Lv3 变体同时导出为默认模型，供预览脚本、菜单展示等不带等级的引用使用
+        if default_obj is not None:
+            objs[default_obj.name] = default_obj
+            export_glb(default_obj, os.path.join(outdir, name + ".glb"))
 
     suffix = "" if TEXTURES["enabled"] else "-flat"
     layout_and_preview(objs, preview_dir, suffix)

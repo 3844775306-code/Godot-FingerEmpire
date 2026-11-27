@@ -74,5 +74,8 @@ models/medieval/preview-*.png.import
 models/medieval/*.blend.import
 models/medieval/previews.blend
 models/medieval/flat-source/
+models/medieval/*.png
+models/medieval/*.png.import
+
 models/medieval/textures/*.import
 

@@ -1,11 +1,11 @@
-"""建筑等级材质对比渲染（Blender 无头）。
+"""建筑等级变体对比渲染（Blender 无头）。
 
-读 models/medieval/主城.glb 五次，按 BuildingLevelVisual.TIER_MATERIAL 的同一套
-亮度/色调/粗糙度/金属度规则模拟 Lv.1~Lv.5，用来检查等级材质变化是否够明显。
+读取 models/medieval/<名称>_Lv1..Lv5.glb，两行（主城 / 兵营）并排渲染，
+用来检查"木构茅草 → 木石混构 → 石砌 → 精石+角楼 → 大理石+金饰"的样式差异。
 
 用法：
     blender.exe -b --factory-startup -P tools/blender/preview_levels.py -- ^
-        --glb models/medieval/主城.glb --out models/medieval
+        --glbdir models/medieval --out models/medieval
 """
 
 import math
@@ -16,14 +16,9 @@ import traceback
 import bpy
 from mathutils import Vector
 
-# 与 scripts/effects/BuildingLevelVisual.gd 的 TIER_MATERIAL 保持一致
-LEVELS = [
-    (1.00, (1.00, 1.00, 1.00), 0.00, 0.00),
-    (1.05, (1.10, 0.97, 0.84), -0.06, 0.03),
-    (1.12, (0.98, 1.06, 1.14), -0.12, 0.06),
-    (1.20, (1.28, 1.10, 0.76), -0.20, 0.13),
-    (1.28, (1.14, 0.92, 1.28), -0.28, 0.22),
-]
+ROWS = ["主城"]
+ROW_SPACING = 4.0
+COL_SPACING = 8.0
 
 
 def reset():
@@ -35,7 +30,7 @@ def reset():
     scene.cycles.use_denoising = True
     scene.render.image_settings.file_format = "PNG"
     scene.render.resolution_x = 1680
-    scene.render.resolution_y = 800
+    scene.render.resolution_y = 820
     scene.view_settings.view_transform = "AgX"
     try:
         scene.view_settings.look = "AgX - Punchy"
@@ -73,50 +68,12 @@ def import_glb(path):
     return [o for o in set(bpy.data.objects) - before if o.type == "MESH"]
 
 
-def apply_level(objs, level_index):
-    bright, tint, rough_add, metal_add = LEVELS[level_index]
-    for obj in objs:
-        for slot in obj.material_slots:
-            mat = slot.material
-            if mat is None:
-                continue
-            is_team = "team" in (mat.name or "").lower()
-            m = mat.copy()
-            nt = m.node_tree
-            bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
-            if bsdf is None:
-                continue
-            col = tint if not is_team else (1.0, 1.0, 1.0)
-            factor = (col[0] * bright, col[1] * bright, col[2] * bright, 1.0)
-            base = bsdf.inputs["Base Color"]
-            link = next((l for l in nt.links if l.to_socket == base), None)
-            if link is None:
-                old = base.default_value
-                base.default_value = (old[0] * factor[0], old[1] * factor[1], old[2] * factor[2], 1.0)
-            else:
-                src = link.from_socket
-                nt.links.remove(link)
-                mix = nt.nodes.new("ShaderNodeMixRGB")
-                mix.blend_type = "MULTIPLY"
-                mix.inputs["Fac"].default_value = 1.0
-                mix.inputs["Color1"].default_value = factor
-                nt.links.new(src, mix.inputs["Color2"])
-                nt.links.new(mix.outputs["Color"], base)
-            if not bsdf.inputs["Roughness"].is_linked:
-                bsdf.inputs["Roughness"].default_value = max(
-                    0.05, min(1.0, bsdf.inputs["Roughness"].default_value + rough_add))
-            if not bsdf.inputs["Metallic"].is_linked:
-                bsdf.inputs["Metallic"].default_value = max(
-                    0.0, min(1.0, bsdf.inputs["Metallic"].default_value + metal_add))
-            slot.material = m
-
-
 def add_label(text, x, y, z):
     bpy.ops.object.text_add(location=(x, y, z), rotation=(math.radians(90.0), 0.0, 0.0))
     obj = bpy.context.object
     obj.data.body = text
     obj.data.align_x = "CENTER"
-    obj.data.size = 0.7
+    obj.data.size = 0.72
     mat = bpy.data.materials.new("label_" + text)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes["Principled BSDF"]
@@ -127,7 +84,7 @@ def add_label(text, x, y, z):
     return obj
 
 
-def frame_camera(cam, scene, points, direction=(0.35, -1.0, 0.35), margin=1.0):
+def frame_camera(cam, scene, points, direction=(0.30, -1.0, 0.46), margin=1.35):
     lo = Vector([min(p[i] for p in points) for i in range(3)])
     hi = Vector([max(p[i] for p in points) for i in range(3)])
     center = (lo + hi) / 2.0
@@ -136,7 +93,7 @@ def frame_camera(cam, scene, points, direction=(0.35, -1.0, 0.35), margin=1.0):
     dist = radius * 3.0
     aspect = scene.render.resolution_x / float(scene.render.resolution_y)
     tan_v = math.tan(cam.data.angle_y / 2.0)
-    for _ in range(12):
+    for _ in range(14):
         cam.location = center + d * dist
         look_at(cam, center)
         bpy.context.view_layer.update()
@@ -160,11 +117,11 @@ def frame_camera(cam, scene, points, direction=(0.35, -1.0, 0.35), margin=1.0):
 
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    glb = os.path.abspath("models/medieval/主城.glb")
-    outdir = os.path.abspath("models/medieval")
+    glbdir = os.path.abspath("models/medieval")
+    outdir = glbdir
     for i, a in enumerate(args):
-        if a == "--glb":
-            glb = os.path.abspath(args[i + 1])
+        if a == "--glbdir":
+            glbdir = os.path.abspath(args[i + 1])
         elif a == "--out":
             outdir = os.path.abspath(args[i + 1])
     os.makedirs(outdir, exist_ok=True)
@@ -172,7 +129,7 @@ def main():
     reset()
     scene = bpy.context.scene
 
-    bpy.ops.mesh.primitive_plane_add(size=160.0, location=(0, 0, 0))
+    bpy.ops.mesh.primitive_plane_add(size=220.0, location=(0, 0, 0))
     ground = bpy.context.object
     mat = bpy.data.materials.new("ground")
     mat.use_nodes = True
@@ -181,24 +138,29 @@ def main():
     bsdf.inputs["Roughness"].default_value = 0.9
     ground.data.materials.append(mat)
 
-    all_objs = []
-    all_points = []
-    spacing = 8.2
-    for i in range(len(LEVELS)):
-        objs = import_glb(glb)
-        root = bpy.data.objects.new("lv_root_%d" % (i + 1), None)
-        bpy.context.collection.objects.link(root)
-        root.location = ((i - 2) * spacing, 0.0, 0.0)
-        for ob in objs:
-            ob.parent = root
-        bpy.context.view_layer.update()
-        apply_level(objs, i)
-        add_label("Lv.%d" % (i + 1), (i - 2) * spacing, -6.0, 0.15)
-        for ob in objs:
-            for corner in ob.bound_box:
-                all_points.append(ob.matrix_world @ Vector(corner))
-        all_points.append(Vector(((i - 2) * spacing, -6.0, 0.15)))
-        all_objs.extend(objs)
+    points = []
+    row_count = len(ROWS)
+    for row_index, name in enumerate(ROWS):
+        for tier in range(1, 6):
+            path = os.path.join(glbdir, "%s_Lv%d.glb" % (name, tier))
+            if not os.path.exists(path):
+                print("[levels] MISSING %s" % path)
+                continue
+            objs = import_glb(path)
+            root = bpy.data.objects.new("root_%s_%d" % (name, tier), None)
+            bpy.context.collection.objects.link(root)
+            root.location = ((tier - 3) * COL_SPACING,
+                             (row_index - (row_count - 1) / 2.0) * ROW_SPACING, 0.0)
+            for ob in objs:
+                ob.parent = root
+            bpy.context.view_layer.update()
+            for ob in objs:
+                for corner in ob.bound_box:
+                    points.append(ob.matrix_world @ Vector(corner))
+            if row_index == 0:
+                label_y = -4.2
+                add_label("Lv.%d" % tier, (tier - 3) * COL_SPACING, label_y, 0.15)
+                points.append(Vector(((tier - 3) * COL_SPACING, label_y, 0.15)))
 
     bpy.ops.object.camera_add(location=(0, 0, 0))
     cam = bpy.context.object
@@ -206,11 +168,11 @@ def main():
     scene.camera = cam
 
     center = Vector((0.0, 0.0, 2.0))
-    area_light("key", (8.0, -14.0, 15.0), center, 12.0, 5200.0, (1.0, 0.96, 0.88))
-    area_light("fill", (-15.0, -7.0, 8.0), center, 14.0, 1500.0, (0.78, 0.86, 1.0))
-    area_light("rim", (2.0, 14.0, 10.0), center, 10.0, 2600.0, (1.0, 0.90, 0.78))
+    area_light("key", (10.0, -18.0, 19.0), center, 14.0, 7200.0, (1.0, 0.96, 0.88))
+    area_light("fill", (-18.0, -9.0, 10.0), center, 16.0, 2000.0, (0.78, 0.86, 1.0))
+    area_light("rim", (2.0, 18.0, 13.0), center, 12.0, 3200.0, (1.0, 0.90, 0.78))
 
-    frame_camera(cam, scene, all_points, direction=(0.18, -1.0, 0.26), margin=1.16)
+    frame_camera(cam, scene, points)
     path = os.path.join(outdir, "preview-level-tiers.png")
     scene.render.filepath = path
     bpy.ops.render.render(write_still=True)

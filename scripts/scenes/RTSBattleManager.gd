@@ -2971,6 +2971,8 @@ func upgrade_building_type(team: int, building_id: int, from_building: Building)
 			# 按 unlock_level / 当前等级同步生产列表，支持同一级解锁多个单位
 			e._sync_production_unlocks()
 			# 等级外观随全局升级同步刷新（同类型所有建筑一起升）
+			# 先换成对应等级的模型变体，再重建等级旗帜/底座
+			_apply_entity_model(e)
 			e.refresh_level_visual()
 			# 兼容不在 produces 中、只通过升级解锁的特殊单位（如集市商人）
 			var unlock_ids: Array = []
@@ -3188,7 +3190,11 @@ func _model_scale_for(entity_id: int, body_radius: float, aabb: AABB) -> Vector3
 	return RTSConfig.get_model_scale_vector(entity_id, base_scale)
 
 func _apply_entity_model(entity: GameEntity) -> bool:
-	var model_path = RTSConfig.get_entity_model(entity.entity_id, entity.level)
+	# 建筑模型按等级变体取：max(基础等级, 升级等级)，避免开局就是高级主城却加载 Lv1 模型
+	var model_level: int = entity.level
+	if entity is Building:
+		model_level = maxi(entity.level, entity.upgrade_level)
+	var model_path = RTSConfig.get_entity_model(entity.entity_id, model_level)
 	# 城墙拐角检测
 	if entity.entity_id == 27:
 		var has_x = false; var has_z = false
@@ -3205,6 +3211,12 @@ func _apply_entity_model(entity: GameEntity) -> bool:
 	if not model_scene: return false
 	var model_instance = model_scene.instantiate()
 	if not model_instance: return false
+	# 先移除上一次挂上的模型根节点（GLB 实例通常是 Node3D，不只 MeshInstance3D）
+	if entity.has_meta("_model_instance"):
+		var old_model = entity.get_meta("_model_instance")
+		if is_instance_valid(old_model):
+			entity.remove_child(old_model)
+			old_model.queue_free()
 	# 移除旧Mesh子节点
 	for child in entity.get_children():
 		if child is MeshInstance3D and child.name != "SelectionRing":
@@ -5620,7 +5632,17 @@ func is_mobile_ui_point(pos: Vector2) -> bool:
 # 无法判定时传 -1，只显示消息本体。
 # target_team：联机模式下只推给哪个阵营；-1 表示广播给双方。单机忽略这个参数。
 func _show_hud_alert(msg: String, color: Color = Color(1.0, 0.2, 0.1), source_teams = -1, target_team: int = -1, alert_kind: int = 0, is_castle: bool = false, nations: Array = [], alert_pos: Vector3 = Vector3.ZERO, source_owner: int = -1):
-	if color == Color(1.0, 0.2, 0.1) or color == Color(1.0, 0.8, 0.1): AudioManager.play_alert()
+	# 声音分两类：真正的战事（红/黄色且有敌方参与）用 alert；
+	# 纯玩家操作被挡住（资源不足、位置不合法、容量满……）用克制的 deny。
+	# 这样「资源不足」不会再用战事警报的 15 秒限流，也不会盖住真正的基地告警。
+	if color == Color(1.0, 0.2, 0.1):
+		AudioManager.play_alert()
+	elif color == Color(1.0, 0.8, 0.1):
+		var src_teams := _alert_team_list(source_teams)
+		if src_teams.size() == 1 and int(src_teams[0]) == get_host_team():
+			AudioManager.play_deny()
+		else:
+			AudioManager.play_alert()
 	if has_node("UI"):
 		var hud = $UI
 		if hud and hud.has_method("show_alert_message"):
@@ -7986,6 +8008,9 @@ func _research_complete(st: Dictionary) -> void:
 	var nation := int(st.get("nation", -1))
 	# 自己完成科研 → 提示；队友（AI 队友 / 2v2 真人队友）完成科研也推给同队，
 	# 由 HUD 按「战报筛选 · 科研完成」决定是否显示（默认接收），敌方科研会被过滤掉。
+	# 音效只在本方完成时播放：时代升级用号角，普通科技用一段上行铃。
+	if team == get_host_team():
+		AudioManager.play_ui("age_up" if kind == "age" else "research_done")
 	_show_hud_alert("研究完成：%s" % String(cur.get("name", "")), Color(0.4, 0.9, 1.0),
 		[team], team, GameSettings.AlertKind.RESEARCH, false, [nation], Vector3.ZERO, owner)
 

@@ -190,6 +190,27 @@ static func _character_pool_for(entity_id: int) -> Array:
 		return ["character-male-f", "character-female-f"]
 	return []
 
+# 中世纪建筑等级变体：20~64 号建筑按等级使用不同模型（Lv1 木构 → Lv5 大理石+金饰）。
+# 城墙(27)继续走 WallTierVisual 的程序化材质，不在这里走等级变体。
+const MEDIEVAL_TIER_MODELS := {
+	20: "主城",
+	21: "兵营",
+	22: "仓库",
+	23: "船坞",
+	24: "攻城车间",
+	25: "箭塔",
+	26: "炮塔",
+	28: "民居",
+	29: "重装武器厂",
+	41: "瞭望塔",
+	42: "书院",
+	52: "集市",
+	53: "城堡",
+	54: "修道院",
+	64: "炮台",
+}
+const MEDIEVAL_MAX_TIER: int = 5
+
 static func get_entity_model(entity_id: int, level: int = 1) -> String:
 	var pool := _character_pool_for(entity_id)
 	if not pool.is_empty():
@@ -200,6 +221,9 @@ static func get_entity_model(entity_id: int, level: int = 1) -> String:
 		return "res://models/survival/rocks-sand-c.glb" if level >= 4 else ("res://models/survival/rocks-sand-b.glb" if level >= 2 else "res://models/survival/rocks-sand-a.glb")
 	if entity_id == 2:
 		return "res://models/survival/rocks-c.glb" if level >= 4 else ("res://models/survival/rocks-b.glb" if level >= 2 else "res://models/survival/rocks-a.glb")
+	if MEDIEVAL_TIER_MODELS.has(entity_id):
+		var tier: int = clampi(level, 1, MEDIEVAL_MAX_TIER)
+		return "res://models/medieval/%s_Lv%d.glb" % [String(MEDIEVAL_TIER_MODELS[entity_id]), tier]
 	return ENTITY_MODELS.get(entity_id, "")
 
 # character、步兵（arena/soldier）与弓箭手（forest/archer）模型的默认朝向与游戏逻辑相反，加载后需绕 Y 轴旋转 180° 掉头

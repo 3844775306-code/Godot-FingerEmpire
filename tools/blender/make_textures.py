@@ -32,6 +32,8 @@ TEXTURE_SPECS = [
     ("crop", (0.55, 0.62, 0.26), "thatch"),
     ("team_shingle", (0.88, 0.88, 0.86), "team_shingle"),
     ("team_cloth", (0.90, 0.90, 0.88), "cloth"),
+    ("white_stone", (0.76, 0.75, 0.71), "stone"),
+    ("marble", (0.86, 0.85, 0.82), "stone"),
     ("wood", (0.38, 0.24, 0.13), "wood"),
     ("wood_dark", (0.22, 0.14, 0.08), "wood"),
     ("roof_slate", (0.23, 0.28, 0.35), "shingle"),
@@ -344,16 +346,16 @@ def main():
         img = gray + (img - gray) * 1.16
         img = np.clip(img * 1.08, 0.0, 1.0)
         rgba = np.concatenate([img, np.ones((args.tile, args.tile, 1))], axis=2)
-        image = Image.fromarray((rgba * 255.0 + 0.5).astype(np.uint8), mode="RGBA")
-        path = os.path.join(args.out, name + ".png")
-        image.save(path, optimize=True)
+        image = Image.fromarray((rgba * 255.0 + 0.5).astype(np.uint8), mode="RGBA").convert("RGB")
+        path = os.path.join(args.out, name + ".jpg")
+        image.save(path, quality=90)
         kb = os.path.getsize(path) // 1024
         total += kb
         print("[tex] %-12s kind=%-7s %3d KB" % (name, kind, kb))
     # 清掉旧版本或 Blender 重复导入留下的 .001/.002 副本，目录只保留规范贴图
-    expected = {name + ".png" for name, _, _ in TEXTURE_SPECS}
+    expected = {name + ".jpg" for name, _, _ in TEXTURE_SPECS}
     for f in os.listdir(args.out):
-        if f.endswith(".png") and f not in expected:
+        if (f.endswith(".png") or f.endswith(".jpg")) and f not in expected:
             os.remove(os.path.join(args.out, f))
             print("[tex] removed stale %s" % f)
     print("[tex] wrote %d textures into %s (total %d KB)" % (len(TEXTURE_SPECS), args.out, total))

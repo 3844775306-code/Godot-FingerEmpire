@@ -35,17 +35,6 @@ const FLAG_SLOTS := [
 	[Vector2(0.0, 1.0), Vector2(-0.78, 0.62), Vector2(0.78, 0.62), Vector2(-0.92, -0.42), Vector2(0.92, -0.42)],
 ]
 
-# 等级材质：Lv.1 原色 → Lv.2 修整 → Lv.3 白银 → Lv.4 黄金 → Lv.5 紫金。
-# bright 整体提亮，tint 是叠加到非阵营材质上的色调，rough/metal 是叠加到材质参数上的增量。
-# 阵营色材质（team_* 屋顶/旗帜）只提亮不偏色，保证屋顶阵营主色始终可辨。
-const TIER_MATERIAL := [
-	{"bright": 1.00, "tint": Color(1.00, 1.00, 1.00), "rough": 0.00, "metal": 0.00},
-	{"bright": 1.05, "tint": Color(1.10, 0.97, 0.84), "rough": -0.06, "metal": 0.03},
-	{"bright": 1.12, "tint": Color(0.98, 1.06, 1.14), "rough": -0.12, "metal": 0.06},
-	{"bright": 1.20, "tint": Color(1.28, 1.10, 0.76), "rough": -0.20, "metal": 0.13},
-	{"bright": 1.28, "tint": Color(1.14, 0.92, 1.28), "rough": -0.28, "metal": 0.22},
-]
-const TEAM_TEXTURE_HINT := "team_"
 
 const FLAG_CLOTH_SIZE := Vector2(0.40, 0.25)
 const FLAG_POLE_RADIUS := 0.035
@@ -102,88 +91,12 @@ static func apply(building: Node3D, level: int, fallback_radius: float = 0.0, te
 	_add_flags(root, radius, top, team_color, level)
 	if level >= 5:
 		_add_max_level_glow(root, radius, color)
-	# 材质随等级变化：亮度和色调逐级提升（青铜/白银/黄金/紫金），阵营材质只提亮
-	_apply_material_tier(building, level)
-
 	building.set_meta("_level_visual_level", level)
 
 
 # 逐级调整模型材质：不改几何，只调 albedo 亮度/色调、粗糙度和金属度。
 # 首次应用时缓存原始材质参数；升级时从缓存重算，避免多次乘算导致越升越亮。
 # 如果模型被外部重新染过队伍色（表面材质没有本函数的标记），则重新采集基准值。
-static func _apply_material_tier(building: Node3D, level: int) -> void:
-	if not building.has_meta("_model_instance"):
-		return
-	var model = building.get_meta("_model_instance")
-	if not is_instance_valid(model) or not (model is Node3D):
-		return
-	var style: Dictionary = TIER_MATERIAL[clampi(level, 1, 5) - 1]
-	_walk_material_tier(model as Node3D, style)
-
-
-static func _walk_material_tier(node: Node, style: Dictionary) -> void:
-	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
-		var mi := node as MeshInstance3D
-		var surface_count := mi.mesh.get_surface_count()
-		var bases: Array = mi.get_meta("_tier_bases", [])
-		var previous: Material = mi.get_surface_override_material(0) if surface_count > 0 else null
-		var ours: bool = previous != null and previous.has_meta("_level_tier")
-		if not ours or bases.size() != surface_count:
-			bases = []
-			for si in range(surface_count):
-				var src := mi.get_active_material(si)
-				if src == null:
-					bases.append(null)
-					continue
-				bases.append({
-					"albedo": src.albedo_color if "albedo_color" in src else Color.WHITE,
-					"rough": src.roughness if "roughness" in src else 0.8,
-					"metal": src.metallic if "metallic" in src else 0.0,
-					"team": _is_team_material(src),
-				})
-			mi.set_meta("_tier_bases", bases)
-		for si in range(surface_count):
-			if si >= bases.size():
-				break
-			var base = bases[si]
-			if base == null:
-				continue
-			var src2 := mi.get_active_material(si)
-			if src2 == null:
-				continue
-			var mat := src2.duplicate()
-			if "albedo_color" in mat:
-				var col: Color = base["albedo"]
-				var t: Color = style["tint"]
-				if bool(base["team"]):
-					mat.albedo_color = Color(
-						clampf(col.r * style["bright"], 0.0, 1.0),
-						clampf(col.g * style["bright"], 0.0, 1.0),
-						clampf(col.b * style["bright"], 0.0, 1.0))
-				else:
-					mat.albedo_color = Color(
-						clampf(col.r * t.r * style["bright"], 0.0, 1.0),
-						clampf(col.g * t.g * style["bright"], 0.0, 1.0),
-						clampf(col.b * t.b * style["bright"], 0.0, 1.0))
-			if "roughness" in mat:
-				mat.roughness = clampf(float(base["rough"]) + float(style["rough"]), 0.05, 1.0)
-			if "metallic" in mat:
-				mat.metallic = clampf(float(base["metal"]) + float(style["metal"]), 0.0, 1.0)
-			mat.set_meta("_level_tier", true)
-			mi.set_surface_override_material(si, mat)
-	for child in node.get_children():
-		_walk_material_tier(child, style)
-
-
-static func _is_team_material(mat: Material) -> bool:
-	if mat == null:
-		return false
-	if mat.resource_name.to_lower().contains(TEAM_TEXTURE_HINT):
-		return true
-	if "albedo_texture" in mat and mat.albedo_texture != null:
-		return mat.albedo_texture.resource_path.to_lower().contains(TEAM_TEXTURE_HINT)
-	return false
-
 static func set_visible(building: Node3D, visible: bool) -> void:
 	if building == null or not is_instance_valid(building):
 		return
