@@ -2,19 +2,21 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bsupst40luolp"
-path.s3tc="res://.godot/imported/roof_slate.001.png-29fed03517b013293d3b25ce96ea7647.s3tc.ctex"
-path.etc2="res://.godot/imported/roof_slate.001.png-29fed03517b013293d3b25ce96ea7647.etc2.ctex"
+uid="uid://oex13cjh24kx"
+path.s3tc="res://.godot/imported/炮台_team_cloth.png-ceae21037ada8f417f0f457def062731.s3tc.ctex"
+path.etc2="res://.godot/imported/炮台_team_cloth.png-ceae21037ada8f417f0f457def062731.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
-generator_parameters={}
+generator_parameters={
+"md5": "b461c213f58b2e96963576671af32e4e"
+}
 
 [deps]
 
-source_file="res://models/medieval/textures/roof_slate.001.png"
-dest_files=["res://.godot/imported/roof_slate.001.png-29fed03517b013293d3b25ce96ea7647.s3tc.ctex", "res://.godot/imported/roof_slate.001.png-29fed03517b013293d3b25ce96ea7647.etc2.ctex"]
+source_file="res://models/medieval/炮台_team_cloth.png"
+dest_files=["res://.godot/imported/炮台_team_cloth.png-ceae21037ada8f417f0f457def062731.s3tc.ctex", "res://.godot/imported/炮台_team_cloth.png-ceae21037ada8f417f0f457def062731.etc2.ctex"]
 
 [params]
 

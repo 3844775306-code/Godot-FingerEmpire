@@ -350,6 +350,12 @@ def main():
         kb = os.path.getsize(path) // 1024
         total += kb
         print("[tex] %-12s kind=%-7s %3d KB" % (name, kind, kb))
+    # 清掉旧版本或 Blender 重复导入留下的 .001/.002 副本，目录只保留规范贴图
+    expected = {name + ".png" for name, _, _ in TEXTURE_SPECS}
+    for f in os.listdir(args.out):
+        if f.endswith(".png") and f not in expected:
+            os.remove(os.path.join(args.out, f))
+            print("[tex] removed stale %s" % f)
     print("[tex] wrote %d textures into %s (total %d KB)" % (len(TEXTURE_SPECS), args.out, total))
 
 

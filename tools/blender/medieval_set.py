@@ -551,7 +551,7 @@ def _wall_run(prefix, length, thick, merlon_mw=0.46, merlon_gap=0.26):
     p.append(box(prefix + "_body", (0, 0, 1.15), (length, thick, 1.50), "stone_light",
                  bevel=0.03))
     p.append(box(prefix + "_cap", (0, 0, 1.97), (length, thick + 0.14, 0.14),
-                 "stone_mid", bevel=0.02))
+                 "team_cloth", bevel=0.02))
     p += merlon_line(prefix + "_mn", "x", -length / 2.0, length / 2.0, 0.0,
                      WALL_BODY_TOP + 0.07, merlon_mw, merlon_gap, thick,
                      WALL_MERLON_H, "stone_light", bevel=0.015)
@@ -561,9 +561,10 @@ def _wall_run(prefix, length, thick, merlon_mw=0.46, merlon_gap=0.26):
             p.append(box("%s_slit_%.2f_%d" % (prefix, x, side),
                          (x, side * (thick / 2.0 + 0.02), 1.15),
                          (0.16, 0.12, 0.58), "window", bevel=0.0))
-    # 城墙小旗：阵营色，远看/俯视都能辨认所属玩家
-    p.append(cyl(prefix + "_旗杆", (0, 0, 2.72), 0.035, 1.30, "wood_dark", verts=6))
-    p.append(box(prefix + "_旗", (0.42, 0, 3.18), (0.80, 0.05, 0.44), "team_cloth", bevel=0.0))
+    # 阵营标识：墙顶压顶梁用阵营色，两侧挂阵营旗（不抬高包围盒，避免墙体被缩放变矮）
+    for sy in (-1, 1):
+        p.append(box(prefix + "_挂旗_%d" % sy, (0.0, sy * (thick / 2.0 + 0.04), 1.35),
+                     (1.15, 0.06, 0.72), "team_cloth", bevel=0.0))
     return p
 
 
@@ -580,7 +581,7 @@ def build_wall_corner():
     # 角柱（与短墙同高，避免出现阶梯状垛口）
     p.append(box("corner_plinth", (0, 0, 0.20), (1.30, 1.30, 0.40), "stone_dark", bevel=0.03))
     p.append(box("corner_body", (0, 0, 1.15), (0.96, 0.96, 1.50), "stone_light", bevel=0.03))
-    p.append(box("corner_cap", (0, 0, 1.97), (1.12, 1.12, 0.14), "stone_mid", bevel=0.02))
+    p.append(box("corner_cap", (0, 0, 1.97), (1.12, 1.12, 0.14), "team_cloth", bevel=0.02))
     for sx in (-1, 1):
         p += merlon_line("corner_mx_%d" % sx, "x", -0.20, 0.20, sx * 0.45, 2.04,
                          0.52, 0.20, 0.22, WALL_MERLON_H, "stone_light", bevel=0.012)
@@ -612,9 +613,9 @@ def build_wall_corner():
                      WALL_BODY_TOP + 0.07, 0.42, 0.26, WALL_THICK, WALL_MERLON_H,
                      "stone_light", bevel=0.012)
 
-    # 拐角小旗
-    p.append(cyl("城角_旗杆", (-0.10, -0.10, 2.80), 0.035, 1.30, "wood_dark", verts=6))
-    p.append(box("城角_旗", (0.32, -0.10, 3.26), (0.80, 0.05, 0.44), "team_cloth", bevel=0.0))
+    # 阵营标识：压顶 + 两面挂旗（与直墙一致）
+    p.append(box("城角_挂旗_x", (0.0, -0.52, 1.35), (1.00, 0.06, 0.72), "team_cloth", bevel=0.0))
+    p.append(box("城角_挂旗_y", (-0.52, 0.0, 1.35), (0.06, 1.00, 0.72), "team_cloth", bevel=0.0))
     return _rotate_world_z(join(p, "城墙拐角"), -90.0)
 
 
@@ -731,6 +732,13 @@ def build_barracks():
     p.append(box("bar_ridge", (0, 0, ridge_z), (7.62, 0.24, 0.18), "wood_dark", bevel=0.02))
     p += roof_hatch("兵营_天窗L", -1.75, 0.0, ridge_z - 0.20)
     p += roof_hatch("兵营_天窗R", 1.75, 0.0, ridge_z - 0.20)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            p.append(box("兵营_钟柱_%d%d" % (sx, sy), (0.36 * sx, 0.36 * sy, 5.65),
+                         (0.10, 0.10, 0.90), "wood_dark", bevel=0.0))
+    p.append(cone("兵营_钟顶", (0, 0, 6.30), 0.78, 0.70, "team_shingle", verts=4,
+                  rot=(0.0, 0.0, math.pi / 4.0)))
+    p.append(cyl("兵营_铜钟", (0, 0, 5.85), 0.20, 0.32, "gold", verts=8))
 
     # 双开木门
     p.append(box("bar_door_frame", (0, -2.34, 1.65), (1.95, 0.22, 2.60), "wood_dark", bevel=0.02))
@@ -1210,6 +1218,9 @@ def build_tavern():
                      rot=(-ang if sy > 0 else ang, 0.0, 0.0), bevel=0.02))
     p.append(box("酒馆_屋脊", (0, 0, ridge_z), (6.66, 0.24, 0.18), "wood_dark", bevel=0.02))
     p += roof_hatch("酒馆_天窗", 1.00, 0.20, ridge_z - 0.25)
+    p.append(cyl("酒馆_屋顶招牌杆", (0.0, 0.0, 7.55), 0.06, 1.80, "wood_dark", verts=6))
+    p.append(box("酒馆_屋顶招牌框", (0.58, 0.02, 8.12), (1.18, 0.05, 0.74), "wood_dark", bevel=0.0))
+    p.append(box("酒馆_屋顶招牌布", (0.58, -0.03, 8.12), (1.06, 0.05, 0.62), "team_cloth", bevel=0.0))
     # 砖烟囱
     p.append(box("酒馆_烟囱", (-2.30, 1.45, 5.60), (0.72, 0.72, 3.20), "brick", bevel=0.03))
     p.append(box("酒馆_烟囱帽", (-2.30, 1.45, 7.26), (0.90, 0.90, 0.18), "stone_dark", bevel=0.02))
@@ -1337,6 +1348,13 @@ def build_weavers():
                      rot=(-ang if sy > 0 else ang, 0.0, 0.0), bevel=0.02))
     p.append(box("织布坊_屋脊", (0, 0, ridge_z), (6.36, 0.22, 0.17), "wood_dark", bevel=0.015))
     p += roof_hatch("织布坊_通风帽", 1.40, 0.20, ridge_z - 0.24, w=0.85)
+    for sx in (-1, 1):
+        p.append(box("织布坊_屋顶晾杆_%d" % sx, (1.90 * sx, 0.0, 5.35), (0.10, 0.10, 1.40),
+                     "wood_dark", bevel=0.0))
+    p.append(box("织布坊_屋顶晾横杆", (0, 0, 6.02), (3.95, 0.10, 0.10), "wood", bevel=0.0))
+    for i, x in enumerate((-1.40, -0.50, 0.40, 1.30)):
+        p.append(box("织布坊_屋顶晾布_%d" % i, (x, 0.0, 5.55), (0.72, 0.05, 0.95),
+                     "plaster" if i % 2 == 0 else "team_cloth", bevel=0.0))
     # 砖烟囱（染坊加热）
     p.append(box("织布坊_烟囱", (-2.15, 1.30, 4.30), (0.62, 0.62, 2.60), "brick", bevel=0.03))
     p.append(box("织布坊_烟囱帽", (-2.15, 1.30, 5.66), (0.78, 0.78, 0.16), "stone_dark", bevel=0.0))
@@ -1437,6 +1455,22 @@ def build_warehouse():
     p.append(cyl("仓库_滑轮", (0, -2.90, 4.55), 0.16, 0.10, "metal", verts=10,
                  rot=(math.pi / 2.0, 0.0, 0.0)))
     p.append(box("仓库_吊绳", (0, -2.90, 3.55), (0.04, 0.04, 2.00), "wood_dark", bevel=0.0))
+    # 风车：仓储兼磨坊，正面墙上方装一具风车
+    p.append(box("仓库_风车屋", (0, -1.95, 4.55), (1.40, 1.10, 1.10), "wood", bevel=0.02))
+    p.append(box("仓库_风车梁", (0, -1.10, 4.35), (0.18, 1.80, 0.18), "wood_dark", bevel=0.0))
+    p.append(cyl("仓库_风车毂", (0, -2.58, 4.60), 0.22, 0.60, "wood_dark", verts=8,
+                 rot=(math.pi / 2.0, 0.0, 0.0)))
+    p.append(cyl("仓库_风车轴", (0, -2.20, 4.60), 0.10, 0.60, "metal", verts=8,
+                 rot=(math.pi / 2.0, 0.0, 0.0)))
+    for k in range(4):
+        a = math.pi * 0.25 + math.pi * 0.5 * k
+        dx, dz = math.sin(a), math.cos(a)
+        cx, cz = dx * 1.55, 4.60 + dz * 1.55
+        p.append(box("仓库_风车杆_%d" % k, (cx, -2.58, cz), (0.14, 0.08, 3.10),
+                     "wood_dark", rot=(0.0, a, 0.0), bevel=0.0))
+        px, pz = cx + math.cos(a) * 0.52, cz - math.sin(a) * 0.52
+        p.append(box("仓库_风车叶_%d" % k, (px, -2.62, pz), (0.92, 0.05, 2.30),
+                     "plaster", rot=(0.0, a, 0.0), bevel=0.0))
     # 货物
     p.append(box("仓库_木箱_a", (2.85, -2.30, 0.62), (0.85, 0.80, 0.80), "wood", bevel=0.02))
     p.append(box("仓库_木箱_b", (2.85, -2.30, 1.28), (0.70, 0.68, 0.55), "wood_dark", bevel=0.02))
@@ -1505,6 +1539,11 @@ def build_siege_workshop():
     p += gable_roof("攻城车间", 0.0, 0.0, 8.20, 2.45, 3.55, 5.00, "team_shingle", "plaster")
     p += roof_hatch("攻城车间_通风L", -2.30, 0.30, 4.72, w=0.72, d=0.72, h=0.45)
     p += roof_hatch("攻城车间_通风R", 2.30, 0.30, 4.72, w=0.72, d=0.72, h=0.45)
+    p.append(cyl("攻城车间_吊柱", (-3.30, 0.0, 5.60), 0.14, 2.60, "wood_dark", verts=8))
+    p.append(box("攻城车间_吊臂", (-2.55, 0.0, 6.72), (2.20, 0.16, 0.16), "wood",
+                 rot=(0.0, math.radians(24.0), 0.0), bevel=0.0))
+    p.append(box("攻城车间_吊绳", (-1.55, 0.0, 5.95), (0.05, 0.05, 1.40), "wood_dark", bevel=0.0))
+    p.append(cyl("攻城车间_吊钩", (-1.55, 0.0, 5.18), 0.08, 0.22, "metal", verts=8))
     # 投石车半成品
     for sx in (-1, 1):
         p.append(box("攻城车间_底梁_%d" % sx, (1.20 * sx, 0.30, 0.85), (0.24, 3.20, 0.28),
@@ -1697,6 +1736,10 @@ def build_academy():
                      bevel=0.012))
         p.append(box("书院_窗_%d" % i, (x, -2.40, 4.55), (0.64, 0.06, 0.88), "window", bevel=0.0))
     p += gable_roof("书院", 0.0, 0.0, 7.20, 2.40, 5.40, 6.70, "team_shingle", "plaster")
+    p.append(box("书院_屋顶亭座", (0.60, 0.0, 6.85), (1.20, 1.20, 0.55), "stone_light", bevel=0.02))
+    p.append(cyl("书院_屋顶亭身", (0.60, 0.0, 7.25), 0.52, 0.40, "plaster", verts=8))
+    p.append(cone("书院_屋顶亭顶", (0.60, 0.0, 7.85), 0.95, 0.90, "team_shingle", verts=8))
+    p.append(cyl("书院_屋顶亭尖", (0.60, 0.0, 8.35), 0.05, 0.40, "gold", verts=6))
     # 角塔
     p.append(box("书院_塔基", (-3.10, 2.30, 0.24), (2.00, 2.00, 0.48), "stone_dark", bevel=0.03))
     p.append(box("书院_塔身", (-3.10, 2.30, 3.60), (1.60, 1.60, 6.20), "stone_light", bevel=0.03))

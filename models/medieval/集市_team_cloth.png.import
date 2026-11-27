@@ -2,19 +2,21 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cyrj7834b36jf"
-path.s3tc="res://.godot/imported/thatch.001.png-235a6771f9447ff4a1f9384ed58d4b60.s3tc.ctex"
-path.etc2="res://.godot/imported/thatch.001.png-235a6771f9447ff4a1f9384ed58d4b60.etc2.ctex"
+uid="uid://cpeu24vjkyuvh"
+path.s3tc="res://.godot/imported/集市_team_cloth.png-b2651d9cbcc3acdd7054f655e1c27599.s3tc.ctex"
+path.etc2="res://.godot/imported/集市_team_cloth.png-b2651d9cbcc3acdd7054f655e1c27599.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
-generator_parameters={}
+generator_parameters={
+"md5": "b461c213f58b2e96963576671af32e4e"
+}
 
 [deps]
 
-source_file="res://models/medieval/textures/thatch.001.png"
-dest_files=["res://.godot/imported/thatch.001.png-235a6771f9447ff4a1f9384ed58d4b60.s3tc.ctex", "res://.godot/imported/thatch.001.png-235a6771f9447ff4a1f9384ed58d4b60.etc2.ctex"]
+source_file="res://models/medieval/集市_team_cloth.png"
+dest_files=["res://.godot/imported/集市_team_cloth.png-b2651d9cbcc3acdd7054f655e1c27599.s3tc.ctex", "res://.godot/imported/集市_team_cloth.png-b2651d9cbcc3acdd7054f655e1c27599.etc2.ctex"]
 
 [params]
 

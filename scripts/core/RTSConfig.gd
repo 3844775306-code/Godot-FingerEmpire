@@ -277,7 +277,7 @@ static func get_model_scale_vector(entity_id: int, uniform_scale: float) -> Vect
 
 # 城墙横向咬合余量：墙段中心间距是 body_radius*2，模型横向略放大一点，
 # 让相邻墙段边缘真正重叠。服务端生成、客户端渲染、建造预览必须共用。
-const WALL_JOIN_OVERLAP: float = 0.12
+const WALL_JOIN_OVERLAP: float = 0.34
 
 # 城墙不能按最大边等比缩放：模型高度大于占地宽度，等比缩放会让墙段
 # 横向只有约 1.5 米，和 2 米中心间距对不上；这里分别按占地和高度缩放。

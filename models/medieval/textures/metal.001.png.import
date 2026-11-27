@@ -2,9 +2,9 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dd54jrgh5rsxs"
-path.s3tc="res://.godot/imported/banner_red.002.png-2b049b2200cb86bbf206e51c5e3ecef0.s3tc.ctex"
-path.etc2="res://.godot/imported/banner_red.002.png-2b049b2200cb86bbf206e51c5e3ecef0.etc2.ctex"
+uid="uid://txa1wrwi7vwv"
+path.s3tc="res://.godot/imported/metal.001.png-ead7170fb7e42cdeee48b3259475e2a3.s3tc.ctex"
+path.etc2="res://.godot/imported/metal.001.png-ead7170fb7e42cdeee48b3259475e2a3.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
@@ -13,8 +13,8 @@ generator_parameters={}
 
 [deps]
 
-source_file="res://models/medieval/textures/banner_red.002.png"
-dest_files=["res://.godot/imported/banner_red.002.png-2b049b2200cb86bbf206e51c5e3ecef0.s3tc.ctex", "res://.godot/imported/banner_red.002.png-2b049b2200cb86bbf206e51c5e3ecef0.etc2.ctex"]
+source_file="res://models/medieval/textures/metal.001.png"
+dest_files=["res://.godot/imported/metal.001.png-ead7170fb7e42cdeee48b3259475e2a3.s3tc.ctex", "res://.godot/imported/metal.001.png-ead7170fb7e42cdeee48b3259475e2a3.etc2.ctex"]
 
 [params]
 

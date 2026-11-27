@@ -2,9 +2,9 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dmdaegj7iy641"
-path.s3tc="res://.godot/imported/banner_red.001.png-0990cc2720a981b04b3b02a91e5404e5.s3tc.ctex"
-path.etc2="res://.godot/imported/banner_red.001.png-0990cc2720a981b04b3b02a91e5404e5.etc2.ctex"
+uid="uid://ktub7fsdvod0"
+path.s3tc="res://.godot/imported/stone_mid.004.png-3420b264ec4a74de258ccd27f120cab5.s3tc.ctex"
+path.etc2="res://.godot/imported/stone_mid.004.png-3420b264ec4a74de258ccd27f120cab5.etc2.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
@@ -13,8 +13,8 @@ generator_parameters={}
 
 [deps]
 
-source_file="res://models/medieval/textures/banner_red.001.png"
-dest_files=["res://.godot/imported/banner_red.001.png-0990cc2720a981b04b3b02a91e5404e5.s3tc.ctex", "res://.godot/imported/banner_red.001.png-0990cc2720a981b04b3b02a91e5404e5.etc2.ctex"]
+source_file="res://models/medieval/textures/stone_mid.004.png"
+dest_files=["res://.godot/imported/stone_mid.004.png-3420b264ec4a74de258ccd27f120cab5.s3tc.ctex", "res://.godot/imported/stone_mid.004.png-3420b264ec4a74de258ccd27f120cab5.etc2.ctex"]
 
 [params]
 
