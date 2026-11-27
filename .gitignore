@@ -79,3 +79,6 @@ models/medieval/*.png.import
 
 models/medieval/textures/*.import
 
+
+# Blender 导出临时目录（失败重编码会留下权限受限的子目录）
+.tmp_blender/
