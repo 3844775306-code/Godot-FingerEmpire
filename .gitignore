@@ -70,5 +70,7 @@ _commit_msg_*.txt
 models/medieval/*.blend
 models/medieval/*.blend1
 models/medieval/preview-*.png
+models/medieval/preview-*.png.import
+models/medieval/*.blend.import
 models/medieval/previews.blend
 models/medieval/flat-source/
