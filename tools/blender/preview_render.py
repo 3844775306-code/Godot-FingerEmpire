@@ -361,7 +361,7 @@ def main():
         (1.00, 0.20, 0.10), (0.20, 0.60, 1.00), (1.00, 0.65, 0.00),
         (0.50, 0.30, 0.90), (0.20, 0.85, 0.40), (0.00, 0.85, 0.85),
     ]
-    demo_glb = os.path.join(glbdir, "兵营.glb")
+    demo_glb = os.path.join(glbdir, "兵营_Lv1.glb")
     if group_filter is None and os.path.exists(demo_glb):
         hide_only([])
         demo_objs = []

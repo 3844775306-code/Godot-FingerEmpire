@@ -1473,7 +1473,7 @@ func _apply_model_tint(node: Node, tint: Color):
 						if _is_team_material(src):
 							mat.albedo_color = tint
 						else:
-							mat.albedo_color = src.albedo_color.lerp(tint, 0.10)
+							mat.albedo_color = src.albedo_color.lerp(tint, 0.22)
 					if "shading_mode" in mat:
 						mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 					child.set_surface_override_material(si, mat)

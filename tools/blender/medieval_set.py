@@ -64,6 +64,7 @@ PALETTE = {
     "team_cloth": (0.90, 0.90, 0.88),
     "white_stone": (0.76, 0.75, 0.71),
     "marble": (0.86, 0.85, 0.82),
+    "team_thatch": (0.90, 0.86, 0.78),
     "gold": (0.78, 0.58, 0.17),
     "banner_red": (0.58, 0.11, 0.10),
     "ground": (0.26, 0.27, 0.26),
@@ -75,7 +76,7 @@ ROUGH = {
     "roof_slate": 0.6, "roof_red": 0.65, "thatch": 0.95,
     "plaster": 0.8, "window": 0.25, "metal": 0.35, "brick": 0.85, "soil": 0.95, "crop": 0.95,
     "team_shingle": 0.75, "team_cloth": 0.9,
-    "white_stone": 0.8, "marble": 0.7, "gold": 0.3,
+    "white_stone": 0.8, "marble": 0.7, "team_thatch": 0.9, "gold": 0.3,
     "banner_red": 0.9, "ground": 0.95,
 }
 
@@ -89,7 +90,7 @@ TIER_MATERIAL_MAP = {
     1: {
         "stone_light": "wood", "stone_mid": "wood_dark", "stone_dark": "wood_dark",
         "stone_alt": "wood", "stone_warm": "wood_dark", "plaster": "wood",
-        "brick": "wood_dark", "team_shingle": "thatch", "metal": "wood_dark",
+        "brick": "wood_dark", "team_shingle": "team_thatch", "metal": "wood_dark",
     },
     2: {
         "stone_light": "plaster", "stone_mid": "stone_dark", "stone_dark": "wood_dark",
@@ -1257,6 +1258,8 @@ def walled_yard(prefix, half_w, front, back, mat="stone_light", wall_h=1.05,
                          (0.30, 0.40, 1.62), "stone_mid", bevel=0.02))
     parts.append(box(prefix + "_门梁", (0, front, 1.64), (gate_w * 2.0 + 0.4, 0.38, 0.24),
                      "wood_dark", bevel=0.0))
+    parts.append(box(prefix + "_门旗", (0, front - 0.04, 1.10),
+                     (gate_w * 1.7, 0.05, 0.72), "team_cloth", bevel=0.0))
     return parts
 
 

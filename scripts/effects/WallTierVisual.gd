@@ -45,7 +45,7 @@ static func _material_for(level: int, team_color: Color) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = _texture_for(level)
 	# 只混一点点队伍色，保留木材/石头的本色，又能在远处区分敌我城墙。
-	mat.albedo_color = Color.WHITE.lerp(team_color, 0.16)
+	mat.albedo_color = Color.WHITE.lerp(team_color, 0.30)
 	mat.roughness = 0.95 if level <= 2 else 0.82
 	mat.metallic = 0.0
 	# 城墙模型各处 UV 不统一，改用世界坐标三平面投影，木纹/石缝才会连续。
