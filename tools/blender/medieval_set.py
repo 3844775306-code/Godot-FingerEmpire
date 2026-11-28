@@ -30,7 +30,7 @@ from mathutils import Vector
 TEXTURES = {"enabled": False, "dir": "", "mats": {}}
 TIER = 3  # 当前生成的建筑等级（1~5），由 main() 循环设置
 # 带庭院的建筑：等级结构件按整体包围盒布置，但跳过正面门廊，避免门廊落到院墙上
-COMPOUND_BUILDINGS = {'兵营', '民居'}
+COMPOUND_BUILDINGS = {'兵营', '民居', '攻城车间', '书院', '修道院'}
 UV_METERS = 1.7  # 一张 256px 贴图铺多少米，决定砖块/木纹的物理尺寸
 SHADOW_TINT = (0.76, 0.74, 0.83)  # 顶点色里的阴影色（偏冷，手绘习惯）
 
@@ -451,7 +451,7 @@ def apply_tier_style(obj):
     prefix = obj.name + "_等级"
     is_compound = any(obj.name.startswith(n) for n in COMPOUND_BUILDINGS)
     parts = []
-    if TIER >= 2:
+    if TIER >= 2 and not is_compound:
         # 木构斜撑：贴在四面墙上的 X 形支撑
         brace_len = size.y * 0.46
         # 前后墙的斜撑要在墙面（XZ 平面）内倾斜，绕 Y 轴转；侧墙绕 X 轴转
@@ -506,7 +506,7 @@ def apply_tier_style(obj):
                     parts.append(box(prefix + "_塔尖_%d%d" % (sx, sy),
                                      (tx, ty, lo.z + tower_h + 0.78), (0.12, 0.12, 0.22),
                                      "gold", bevel=0.0))
-    if TIER >= 5:
+    if TIER >= 5 and not is_compound:
         for frac in (0.14,):
             bz = lo.z + size.y * frac
             parts.append(box(prefix + "_金带前", (center.x, center.y + size.z / 2.0 * 0.985,
@@ -691,7 +691,7 @@ def build_arrow_tower():
 # ---------------------------------------------------------------- 模型：城墙
 
 WALL_LEN = 2.00
-WALL_THICK = 0.58
+WALL_THICK = 1.25  # 城墙加宽：炮台放在墙顶时才不会像悬空的大平台
 WALL_BODY_TOP = 1.90
 WALL_MERLON_H = 0.55
 
@@ -1230,6 +1230,35 @@ def build_gatehouse():
 
 
 # ---------------------------------------------------------------- 模型：水井
+
+def walled_yard(prefix, half_w, front, back, mat="stone_light", wall_h=1.05,
+                floor_mat="stone_mid"):
+    """前院：地面 + 三面矮墙 + 城垛 + 院门，院门朝 -Y。"""
+    parts = []
+    depth = back - front
+    mid = (front + back) / 2.0
+    parts.append(box(prefix + "_地面", (0, mid, 0.08), (half_w * 2.0, depth, 0.16),
+                     floor_mat, bevel=0.02))
+    for sx in (-1, 1):
+        parts.append(box(prefix + "_侧墙_%d" % sx, (half_w * sx, mid, wall_h / 2.0 + 0.08),
+                         (0.34, depth, wall_h), mat, bevel=0.02))
+        parts += merlon_line(prefix + "_侧垛_%d" % sx, "y", front + 0.30, back - 0.30,
+                             half_w * sx, wall_h + 0.08, 0.42, 0.28, 0.26, 0.36, mat)
+    gate_w = 1.10
+    seg = max(0.4, half_w - gate_w)
+    for sx in (-1, 1):
+        cx = (gate_w + seg / 2.0) * sx
+        parts.append(box(prefix + "_前墙_%d" % sx, (cx, front, wall_h / 2.0 + 0.08),
+                         (seg, 0.34, wall_h), mat, bevel=0.02))
+        parts += merlon_line(prefix + "_前垛_%d" % sx, "x", gate_w * sx,
+                             (gate_w + seg) * sx, front, wall_h + 0.08,
+                             0.42, 0.28, 0.26, 0.36, mat)
+        parts.append(box(prefix + "_门柱_%d" % sx, (gate_w * sx, front, 0.90),
+                         (0.30, 0.40, 1.62), "stone_mid", bevel=0.02))
+    parts.append(box(prefix + "_门梁", (0, front, 1.64), (gate_w * 2.0 + 0.4, 0.38, 0.24),
+                     "wood_dark", bevel=0.0))
+    return parts
+
 
 def build_well():
     p = []
@@ -1805,6 +1834,19 @@ def build_siege_workshop():
                      (0.16, 0.58, 0.62), "wood_dark", bevel=0.0))
     p.append(box("攻城车间_砖炉", (3.05, 1.75, 1.15), (1.00, 1.00, 1.80), "brick", bevel=0.03))
     p.append(box("攻城车间_烟囱", (3.05, 1.75, 3.80), (0.62, 0.62, 3.00), "brick", bevel=0.03))
+    # 前院工场：矮墙 + 院门 + 木料/备轮/木箱
+    p += walled_yard("攻城车间_院", 4.10, -5.45, -2.55)
+    for i, z in enumerate((0.42, 0.76, 1.10)):
+        p.append(cyl("攻城车间_院木料_%d" % i, (-2.90, -3.55, z), 0.15, 2.30, "wood",
+                     verts=8, rot=(math.pi / 2.0, 0.0, 0.0)))
+    for i, (bx, by) in enumerate(((-2.95, -4.55), (2.95, -3.50))):
+        p.append(cyl("攻城车间_院备轮_%d" % i, (bx, by, 0.85), 0.62, 0.22, "wood",
+                     verts=12, rot=(0.0, math.pi / 2.0, 0.0)))
+    for i, (bx, by, bz) in enumerate(((2.55, -4.75, 0.45), (3.00, -4.45, 0.45),
+                                      (2.75, -4.60, 1.05))):
+        p.append(box("攻城车间_院木箱_%d" % i, (bx, by, bz), (0.62, 0.62, 0.62),
+                     "wood", bevel=0.02))
+    p.append(cyl("攻城车间_院水桶", (1.55, -3.10, 0.50), 0.26, 0.62, "wood", verts=10))
     return join(p, "攻城车间")
 
 
@@ -1990,6 +2032,30 @@ def build_academy():
     p.append(box("书院_台阶", (0, -2.80, 0.30), (2.60, 1.40, 0.60), "stone_mid", bevel=0.03))
     p.append(cyl("书院_旗杆", (3.55, -2.55, 2.20), 0.06, 3.60, "wood_dark", verts=8))
     p.append(box("书院_旗", (3.95, -2.55, 3.55), (0.85, 0.06, 0.55), "team_cloth", bevel=0.0))
+    # 前院书园：矮墙 + 石径 + 长凳 + 花坛 + 石灯
+    p += walled_yard("书院_院", 4.05, -6.10, -3.05)
+    p.append(box("书院_院石径", (0, -4.60, 0.18), (1.60, 2.60, 0.12), "stone_alt",
+                 bevel=0.02))
+    for i, x in enumerate((-2.55, 2.40)):
+        p.append(box("书院_院长凳_%d" % i, (x, -4.55, 0.52), (1.30, 0.55, 0.16),
+                     "wood", bevel=0.02))
+        for sx in (-1, 1):
+            p.append(box("书院_院长凳腿_%d_%d" % (i, sx), (x + 0.48 * sx, -4.55, 0.28),
+                         (0.16, 0.45, 0.34), "wood_dark", bevel=0.0))
+    for i, x in enumerate((-3.05, 3.05)):
+        p.append(box("书院_院花坛_%d" % i, (x, -3.75, 0.24), (1.30, 1.00, 0.30),
+                     "stone_mid", bevel=0.02))
+        p.append(box("书院_院花土_%d" % i, (x, -3.75, 0.42), (1.16, 0.86, 0.14),
+                     "soil", bevel=0.0))
+        p.append(box("书院_院花草_%d" % i, (x, -3.75, 0.54), (1.06, 0.76, 0.18),
+                     "crop", bevel=0.02))
+    for i, x in enumerate((-1.35, 1.35)):
+        p.append(cyl("书院_院石灯柱_%d" % i, (x, -5.35, 0.80), 0.14, 1.50,
+                     "stone_light", verts=8))
+        p.append(box("书院_院石灯罩_%d" % i, (x, -5.35, 1.62), (0.46, 0.46, 0.34),
+                     "stone_mid", bevel=0.02))
+        p.append(box("书院_院石灯芯_%d" % i, (x, -5.35, 1.64), (0.28, 0.28, 0.20),
+                     "window", bevel=0.0))
     return join(p, "书院")
 
 
@@ -2095,6 +2161,25 @@ def build_monastery():
         for sy in (-1, 1):
             p.append(box("修道院_侧窗_%d_%d" % (int(x * 10), sy), (x, 2.16 * sy, 3.00),
                          (0.46, 0.16, 1.00), "window", bevel=0.0))
+    # 前院花园：矮墙 + 回廊柱 + 喷泉 + 花圃
+    p += walled_yard("修道院_院", 4.60, -5.60, -2.70)
+    # 庭院雕像
+    p.append(box("修道院_院像座", (-2.95, -4.55, 0.32), (0.90, 0.90, 0.50),
+                 "stone_dark", bevel=0.02))
+    p.append(box("修道院_院像身", (-2.95, -4.55, 1.05), (0.42, 0.40, 0.90),
+                 "plaster", bevel=0.03))
+    p.append(cyl("修道院_院像头", (-2.95, -4.55, 1.62), 0.20, 0.30, "plaster", verts=8))
+    p.append(cyl("修道院_院泉座", (0, -4.20, 0.38), 1.05, 0.55, "stone_mid", verts=10))
+    p.append(cyl("修道院_院泉水", (0, -4.20, 0.52), 0.86, 0.12, "window", verts=10))
+    p.append(cyl("修道院_院泉柱", (0, -4.20, 0.95), 0.20, 0.90, "stone_light", verts=8))
+    p.append(cyl("修道院_院泉盘", (0, -4.20, 1.42), 0.42, 0.14, "stone_light", verts=8))
+    for i, x in enumerate((-3.10, 3.10)):
+        p.append(box("修道院_院花圃_%d" % i, (x, -3.35, 0.25), (1.40, 0.90, 0.32),
+                     "stone_mid", bevel=0.02))
+        p.append(box("修道院_院花土_%d" % i, (x, -3.35, 0.44), (1.24, 0.76, 0.16),
+                     "soil", bevel=0.0))
+        p.append(box("修道院_院花草_%d" % i, (x, -3.35, 0.56), (1.12, 0.66, 0.18),
+                     "crop", bevel=0.02))
     return join(p, "修道院")
 
 
@@ -2135,7 +2220,12 @@ def build_gun_platform():
     p.append(box("炮台_坡道", (0, -2.55, 0.18), (3.20, 1.30, 0.36), "stone_mid", bevel=0.03))
     p.append(cyl("炮台_旗杆", (-2.10, 2.10, 2.15), 0.04, 1.70, "wood_dark", verts=6))
     p.append(box("炮台_旗", (-1.70, 2.10, 2.75), (0.80, 0.05, 0.44), "team_cloth", bevel=0.0))
-    return join(p, "炮台")
+    obj = join(p, "炮台")
+    # 炮台横向收窄：墙顶炮位不应比城墙宽太多
+    obj.scale = (0.55, 0.55, 1.0)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    return obj
 
 
 # ---------------------------------------------------------------- 模型：农田
