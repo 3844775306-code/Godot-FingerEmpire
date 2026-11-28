@@ -84,3 +84,6 @@ models/medieval/textures/*.import
 
 # Blender 导出临时目录（失败重编码会留下权限受限的子目录）
 .tmp_blender/
+
+# Blender 导出时留下的贴图副本（.001/.002 ...）
+models/medieval/textures/*.0[0-9][0-9].jpg
