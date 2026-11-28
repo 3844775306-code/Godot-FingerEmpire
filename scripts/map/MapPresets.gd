@@ -117,7 +117,7 @@ const PRESETS := {
 		"id": "desert",
 		"name": "沙漠绿洲",
 		"battle": "哈丁角 1187",
-		"desc": "开阔沙海几乎无遮蔽，视野大幅提升；除每座城堡一处农田外食物主要靠狩猎兽群，绿洲与中部金矿让机动抢点成为胜负手。",
+		"desc": "开阔沙海几乎无遮蔽，视野大幅提升；除每座城堡一处野果丛外食物主要靠狩猎兽群，绿洲与中部金矿让机动抢点成为胜负手。",
 		"stages": [
 			["noise_base", {"freq": 0.045, "octaves": 3, "mountain_threshold": 0.42, "water_threshold": -0.95}],
 			["oasis", {"spots": [[0.28, 0.32], [0.5, 0.62], [0.72, 0.38], [0.42, 0.8]], "radius_frac": 0.032}],
@@ -134,7 +134,7 @@ const PRESETS := {
 		"resources": {"gold": 1.3, "wood": 0.55, "stone": 0.9, "food": 0.0, "oil": 1.0, "animals": 2.6},
 		"modifiers": {"vision": 1.2},
 		"reachable_only": true,
-		"chips": ["开阔沙海", "视野 +20%", "农田稀少靠狩猎"],
+		"chips": ["开阔沙海", "视野 +20%", "野果丛稀少靠狩猎"],
 		"recommended": "1v1 / 2v2 / 3v3",
 	},
 	# 环河要塞：环形护城河 + 河心大岛，内圈（蓝方）守岛、外圈（红方）围攻，三处浅滩是唯一陆路

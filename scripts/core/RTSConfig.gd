@@ -157,7 +157,7 @@ const ENTITY_MODELS = {
 	43: "", 44: "", 45: "", 51: "",
 	46: "", 47: "", 48: "", 49: "", 50: "",
 	# 资源
-	3: "res://models/medieval/农田.glb",
+	3: "res://models/medieval/野果丛.glb",
 	4: "res://models/hexagon/water-rocks.glb",
 	# 动物
 	60: "res://models/pets/animal-cow.glb",
@@ -242,7 +242,7 @@ const ENTITY_MODEL_SCALE := {
 	39: 2.0,   # 炮艇
 	40: 2.0,   # 爆破船
 	41: 3.0,   # 瞭望塔：塔身放大三倍，功能性建筑更醒目
-	3: 2.5,    # 农田：田块放大，俯视更容易认出是麦田
+	3: 2.5,    # 野果丛：灌木丛放大，俯视更容易认出是食物资源
 	60: 0.6,   # 牛
 	61: 0.6,   # 猪
 	62: 0.6,   # 羊

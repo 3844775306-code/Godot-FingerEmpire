@@ -28,7 +28,7 @@ func _init_data():
 			"body_radius": 0.8, "resource_type": "stone"
 		},
 		{
-			"id": 3, "type": 0, "name": "农田", "team": 2,
+			"id": 3, "type": 0, "name": "野果丛", "team": 2,
 			"max_health": 1800, "regeneration_rate": 1.5, "gather_amount": 15,
 			"body_radius": 0.6, "resource_type": "food"
 		},

@@ -24,7 +24,7 @@ import sys
 import traceback
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 # 手绘模式：每个材质一张无缝贴图 + 顶点色（AO / 假光照 / 每面随机明暗）
 TEXTURES = {"enabled": False, "dir": "", "mats": {}}
@@ -65,6 +65,7 @@ PALETTE = {
     "white_stone": (0.76, 0.75, 0.71),
     "marble": (0.86, 0.85, 0.82),
     "team_thatch": (0.90, 0.86, 0.78),
+    "leaf": (0.30, 0.50, 0.22),
     "gold": (0.78, 0.58, 0.17),
     "banner_red": (0.58, 0.11, 0.10),
     "ground": (0.26, 0.27, 0.26),
@@ -76,7 +77,7 @@ ROUGH = {
     "roof_slate": 0.6, "roof_red": 0.65, "thatch": 0.95,
     "plaster": 0.8, "window": 0.25, "metal": 0.35, "brick": 0.85, "soil": 0.95, "crop": 0.95,
     "team_shingle": 0.75, "team_cloth": 0.9,
-    "white_stone": 0.8, "marble": 0.7, "team_thatch": 0.9, "gold": 0.3,
+    "white_stone": 0.8, "marble": 0.7, "team_thatch": 0.9, "leaf": 0.95, "gold": 0.3,
     "banner_red": 0.9, "ground": 0.95,
 }
 
@@ -547,6 +548,23 @@ def _make_rotor(parts, name, pivot):
     obj.name = name
     obj.data.name = name
     return obj
+
+
+def _recenter_model(obj):
+    """把模型原点移到"建筑+庭院"整体包围盒的中心（X/Y），底面保持 z=0。
+    游戏里的实体原点、底环、血条都按模型原点算，这样庭院不会再跑到环外。"""
+    meshes = [obj] + [c for c in obj.children_recursive if c.type == "MESH"]
+    lo = Vector((1e9, 1e9, 1e9))
+    hi = Vector((-1e9, -1e9, -1e9))
+    for m in meshes:
+        for corner in m.bound_box:
+            w = m.matrix_world @ Vector(corner)
+            for i in range(3):
+                lo[i] = min(lo[i], w[i])
+                hi[i] = max(hi[i], w[i])
+    delta = Vector(((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z))
+    for m in meshes:
+        m.data.transform(Matrix.Translation(-delta))
 
 
 def export_glb(obj, path):
@@ -2233,43 +2251,50 @@ def build_gun_platform():
 
 # ---------------------------------------------------------------- 模型：农田
 
-def build_farm():
+def _blob(name, loc, radius, matname, scale=(1.0, 1.0, 1.0), subdiv=1):
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=subdiv, radius=radius, location=loc)
+    obj = bpy.context.object
+    obj.name = name
+    obj.scale = scale
+    return _assign(obj, matname, 0.0)
+
+
+def build_berry_bush():
+    """野果丛：草地上几丛带红果的灌木 + 倒木/石块/果篮，作为食物资源点。"""
     p = []
-    # 土基 + 两块带垄沟的田
-    p.append(box("农田_土基", (0, 0, 0.14), (6.20, 6.20, 0.28), "soil", bevel=0.04))
-    for sy in (-1, 1):
-        p.append(box("农田_田块_%d" % sy, (0, 1.55 * sy, 0.30), (5.70, 2.55, 0.26), "soil",
-                     bevel=0.02))
-        for i in range(5):
-            x = -2.20 + i * 1.10
-            p.append(box("农田_垄_%d_%d" % (sy, i), (x, 1.55 * sy, 0.44), (0.78, 2.45, 0.24),
-                         "soil", bevel=0.02))
-            p.append(box("农田_苗_%d_%d" % (sy, i), (x, 1.55 * sy, 0.70), (0.70, 2.35, 0.40),
-                         "crop", bevel=0.04))
-    # 中间田埂 + 一侧水渠
-    p.append(box("农田_田埂", (0, 0, 0.32), (6.10, 0.34, 0.20), "soil", bevel=0.02))
-    p.append(box("农田_水渠", (0, -2.72, 0.24), (6.10, 0.55, 0.18), "window", bevel=0.0))
-    # 三面木栅栏
-    for i, y in enumerate((-2.95, -0.90, 1.00, 2.95)):
-        for sx in (-1, 1):
-            p.append(box("农田_栅柱_%d_%d" % (i, sx), (3.02 * sx, y, 0.62), (0.14, 0.14, 1.05),
-                         "wood_dark", bevel=0.0))
-    for sx in (-1, 1):
-        p.append(box("农田_横杆_%d" % sx, (3.02 * sx, 0, 0.98), (0.10, 5.95, 0.10), "wood",
-                     bevel=0.0))
-    for i, x in enumerate((-2.40, -0.80, 0.80, 2.40)):
-        p.append(box("农田_后栅柱_%d" % i, (x, 2.98, 0.62), (0.14, 0.14, 1.05), "wood_dark",
-                     bevel=0.0))
-    p.append(box("农田_后横杆", (0, 2.98, 0.98), (5.95, 0.10, 0.10), "wood", bevel=0.0))
-    # 稻草人
-    p.append(box("农田_草人杆", (1.75, -1.35, 1.20), (0.10, 0.10, 2.25), "wood_dark", bevel=0.0))
-    p.append(box("农田_草人臂", (1.75, -1.35, 1.88), (1.10, 0.10, 0.10), "wood", bevel=0.0))
-    p.append(box("农田_草人身", (1.75, -1.35, 1.58), (0.52, 0.34, 0.66), "thatch", bevel=0.03))
-    p.append(box("农田_草人帽", (1.75, -1.35, 1.99), (0.58, 0.58, 0.12), "thatch", bevel=0.03))
-    # 麦捆
-    for i, (x, y) in enumerate(((-2.55, -2.35), (-2.10, -2.35))):
-        p.append(cyl("农田_麦捆_%d" % i, (x, y, 0.55), 0.30, 0.70, "thatch", verts=8))
-    return join(p, "农田")
+    p.append(box("野果丛_地皮", (0, 0, 0.10), (5.90, 5.40, 0.20), "soil", bevel=0.04))
+    for i, (x, y, r) in enumerate(((-1.55, -1.10, 0.62), (0.25, -1.65, 0.55),
+                                   (1.60, -0.95, 0.58), (-1.05, 1.05, 0.66),
+                                   (0.85, 1.30, 0.60), (2.05, 0.55, 0.48),
+                                   (-2.10, 0.15, 0.46))):
+        p.append(_blob("野果丛_灌木_%d" % i, (x, y, 0.55 + r * 0.55), r,
+                       "leaf", scale=(1.15, 1.05, 0.82)))
+        p.append(_blob("野果丛_灌木顶_%d" % i, (x + 0.18, y - 0.12, 0.95 + r * 0.55),
+                       r * 0.62, "leaf", scale=(1.0, 0.95, 0.85)))
+        # 浆果：绕灌木表面撒一圈小红球
+        for k in range(5):
+            a = 2.1 * k + i * 0.7
+            bx = x + math.cos(a) * r * 0.85
+            by = y + math.sin(a) * r * 0.85
+            bz = 0.72 + r * 0.55 + 0.10 * ((k + i) % 3)
+            p.append(_blob("野果丛_果_%d_%d" % (i, k), (bx, by, bz), 0.075,
+                           "banner_red", subdiv=1))
+    # 草丛点缀
+    for i, (x, y) in enumerate(((-2.35, -1.95), (-0.35, -2.25), (1.95, -2.05),
+                                (2.45, 1.75), (-2.45, 1.95), (0.05, 2.20))):
+        p.append(box("野果丛_草_%d" % i, (x, y, 0.30), (0.55, 0.45, 0.30),
+                     "leaf", bevel=0.03))
+    # 倒木 + 石头
+    p.append(cyl("野果丛_倒木", (-0.10, 0.05, 0.32), 0.20, 2.60, "wood_dark",
+                 verts=8, rot=(0.0, math.radians(76.0), 0.0)))
+    for i, (x, y, r) in enumerate(((-2.30, -0.60, 0.26), (2.35, -1.70, 0.22),
+                                   (2.15, 1.95, 0.20))):
+        p.append(_blob("野果丛_石_%d" % i, (x, y, 0.16), r, "stone_alt",
+                       scale=(1.15, 0.95, 0.70)))
+    # 采集果篮
+    p.append(cyl("野果丛_果篮", (0.60, -2.15, 0.32), 0.34, 0.42, "wood", verts=10))
+    p.append(cyl("野果丛_篮果", (0.60, -2.15, 0.54), 0.28, 0.16, "banner_red", verts=10))
+    return join(p, "野果丛")
 
 
 # ---------------------------------------------------------------- 导出 + 预览
@@ -2308,7 +2333,7 @@ def layout_and_preview(objs, outdir, suffix=""):
         (objs["书院"], (-1.0, 55.6, 0.0), 0.0),
         (objs["城堡"], (5.8, 55.0, 0.0), 0.0),
         (objs["修道院"], (-1.4, 64.4, 0.0), 0.0),
-        (objs["农田"], (5.2, 64.0, 0.0), 0.0),
+        (objs["野果丛"], (5.2, 64.0, 0.0), 0.0),
     ]
     for obj, loc, rz in placements:
         obj.location = loc
@@ -2479,17 +2504,19 @@ def main():
         ("城堡", build_castle),
         ("修道院", build_monastery),
         ("炮台", build_gun_platform),
-        ("农田", build_farm),
+        ("野果丛", build_berry_bush),
     ]
     objs = {}
-    no_tier = {"城墙直段", "城墙拐角", "农田"}
+    no_tier = {"城墙直段", "城墙拐角", "野果丛"}
     for name, fn in builders:
         default_obj = None
         tier_range = (3,) if name in no_tier else range(1, 6)
         for tier in tier_range:
             globals()["TIER"] = tier
             obj = fn()
-            obj = apply_tier_style(obj)
+            if name not in no_tier:
+                obj = apply_tier_style(obj)
+            _recenter_model(obj)
             if TEXTURES["enabled"]:
                 finish_handpainted_colors(obj)
                 for child in obj.children_recursive:

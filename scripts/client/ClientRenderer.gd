@@ -1366,7 +1366,7 @@ func _reload_building_model_for_level(node: Node3D, info: Dictionary, lv: int) -
 		inst.rotation.y = deg_to_rad(-90)
 		inst.position.y -= aabb.size.y * scale_factor * 0.3
 	var ec: Color = _get_entity_color(info)
-	var lt := Color(0.5 + ec.r * 0.5, 0.5 + ec.g * 0.5, 0.5 + ec.b * 0.5)
+	var lt: Color = ec.lightened(0.10)
 	_apply_model_tint(inst, lt)
 	var old_model = node.get_meta("_model_instance", null)
 	if is_instance_valid(old_model):
@@ -1800,7 +1800,7 @@ func _create_entity_node(info: Dictionary) -> Node3D:
 			entity.set_meta("_anim_player", cached_ap)
 		# 队伍色着色
 		if info.get("type", -1) != 0:
-			var lt = Color(0.5 + entity_color.r * 0.5, 0.5 + entity_color.g * 0.5, 0.5 + entity_color.b * 0.5)
+			var lt: Color = entity_color.lightened(0.10)
 			_apply_model_tint(loaded_model, lt)
 			if int(info.get("entity_id", 0)) == 27:
 				WallTierVisual.apply(entity, int(info.get("upgrade_level", 1)), entity_color)

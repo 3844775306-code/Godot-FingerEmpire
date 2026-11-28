@@ -142,7 +142,7 @@ func _build_ui() -> void:
 	_add_palette(res_grid, "金矿", "resource", 0)
 	_add_palette(res_grid, "木材", "resource", 1)
 	_add_palette(res_grid, "石料", "resource", 2)
-	_add_palette(res_grid, "农田", "resource", 3)
+	_add_palette(res_grid, "野果丛", "resource", 3)
 	_add_palette(res_grid, "油井", "resource", 4)
 	_add_palette(res_grid, "擦除资源", "resource_erase", 0)
 

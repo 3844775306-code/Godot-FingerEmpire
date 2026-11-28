@@ -3362,15 +3362,26 @@ func _tint_recursive(node: Node, tint: Color):
 		if child is MeshInstance3D and child.mesh:
 			for si in child.mesh.get_surface_count():
 				var src = child.get_active_material(si)
-				
 				if src and "albedo_color" in src:
 					var dup = _cached_override_material(src, "tint:" + tint_key)
-					dup.albedo_color = src.albedo_color.lerp(tint, 0.5)
+					if _is_team_material(src):
+						dup.albedo_color = tint
+					else:
+						dup.albedo_color = src.albedo_color.lerp(tint, 0.22)
 					child.set_surface_override_material(si, dup)
 		_tint_recursive(child, tint)
 
 # 同一原始材质 + 同一用途/颜色只复制一次。模型 GLB 的材质通常在同模型
 # 多个实例之间共享，因此同队伍同兵种能直接复用同一份 override 材质。
+func _is_team_material(mat: Material) -> bool:
+	if mat == null:
+		return false
+	if mat.resource_name.to_lower().contains("team_"):
+		return true
+	if "albedo_texture" in mat and mat.albedo_texture != null:
+		return mat.albedo_texture.resource_path.to_lower().contains("team_")
+	return false
+
 func _cached_override_material(src: Material, suffix: String):
 	var key := "%d|%s" % [src.get_instance_id(), suffix]
 	var cached = _team_material_cache.get(key)
@@ -4001,7 +4012,7 @@ func spawn_entity(config: Dictionary, team: int, pos: Vector3, level: int = 1) -
 	# 国家色着色：非资源、非中立实体。颜色与阵营解耦，按国家统一。
 	if entity.entity_type != 0 and entity.team != RTSConfig.Team.NEUTRAL:
 		var tint: Color = get_entity_color(entity)
-		tint = Color(0.2 + tint.r * 0.8, 0.2 + tint.g * 0.8, 0.2 + tint.b * 0.8)
+		tint = tint.lightened(0.08)
 		_apply_team_tint(entity, tint)
 		if entity is Building and entity.entity_id == 27:
 			WallTierVisual.apply(entity, maxi(entity.upgrade_level, entity.level), tint)

@@ -20,6 +20,14 @@ const EMERALD    := Color(0.176, 0.545, 0.306)   # #2D8B4E  资源充足/木材
 const STONE      := Color(0.439, 0.439, 0.439)   # #707070  次要文字/禁用
 const PURPLE     := Color(0.482, 0.310, 0.749)   # #7B4FBF  升级进度/特殊
 
+# 鎏金层次色（受光 / 沉金）— 用于上缘高光、hover 外发光、浮雕明暗
+const GOLD_LIGHT := Color(0.945, 0.855, 0.600)   # #F1DA99  受光高光（顶部亮边）
+const GOLD_DEEP  := Color(0.450, 0.330, 0.120)   # #73541F  沉金（底部暗边）
+const INK_SOFT   := Color(0.157, 0.125, 0.102)   # #281F1A  悬停时略提亮的墨底
+
+# 统一投影：y 向下偏移 + 冷黑，让面板"离桌面浮起来"
+const SHADOW_CAST := Color(0, 0, 0, 0.44)
+
 # 进度条专用色：比主题金色/紫色更亮，避免深色底上发闷
 const BUILD_PROGRESS   := Color(0.960, 0.720, 0.280)   # 暖琥珀：建造
 const UPGRADE_PROGRESS := Color(0.680, 0.520, 0.960)   # 亮紫罗兰：升级
@@ -40,17 +48,21 @@ static func style_progress_bar(bar: ProgressBar, color: Color, height: float = 8
 	# 顶部 1px 亮边，模拟受光的金属/宝石质感
 	fill.border_width_top = 1
 	fill.border_color = color.lightened(0.45)
-	fill.shadow_color = Color(color, 0.25)
-	fill.shadow_size = 1
+	fill.anti_aliasing = true
+	fill.shadow_color = Color(color, 0.30)
+	fill.shadow_size = 2
+	fill.shadow_offset = Vector2(0, 1)
 	bar.add_theme_stylebox_override("fill", fill)
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(INK, 0.82)
+	bg.bg_color = Color(INK, 0.92)
 	bg.corner_radius_top_left = 4
 	bg.corner_radius_top_right = 4
 	bg.corner_radius_bottom_left = 4
 	bg.corner_radius_bottom_right = 4
 	bg.set_border_width_all(1)
-	bg.border_color = Color(color, 0.45)
+	bg.border_color = Color(color, 0.35)
+	# 槽内压暗：填充跑起来像从石槽里长出来
+	bg.draw_center = true
 	bar.add_theme_stylebox_override("background", bg)
 
 # 资源颜色
@@ -131,6 +143,8 @@ const RESOURCE_NAMES := {
 # ── 工厂方法 ────────────────────────────────────────────
 
 ## 创建统一的面板 StyleBox
+## 返回类型必须保持 StyleBoxFlat：card_style 等调用点会对返回值就地改
+## border_width_top / border_color，换成 StyleBoxTexture 会让这些调用点全部报错。
 static func panel_style(radius: int = RADIUS_LG, border_w: int = BORDER_MED, alpha: float = ALPHA_BG) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = Color(INK, alpha)
@@ -142,7 +156,13 @@ static func panel_style(radius: int = RADIUS_LG, border_w: int = BORDER_MED, alp
 	s.border_width_right = border_w
 	s.border_width_top = border_w
 	s.border_width_bottom = border_w
-	s.border_color = Color(GOLD, ALPHA_BORDER)
+	s.border_color = Color(GOLD, maxf(ALPHA_BORDER, 0.58))
+	# 立体感：整体下沉投影（小圆角元件不投影，避免碎片化）
+	if radius >= RADIUS_MD:
+		s.anti_aliasing = true
+		s.shadow_size = 9
+		s.shadow_offset = Vector2(0, 5)
+		s.shadow_color = Color(SHADOW_CAST.r, SHADOW_CAST.g, SHADOW_CAST.b, 0.42 * alpha)
 	return s
 
 ## 创建统一按钮 StyleBox 组
@@ -154,18 +174,28 @@ static func button_styles(font_size: int = FONT_LG) -> Dictionary:
 	normal.border_width_right = BORDER_MED
 	normal.border_width_top = BORDER_MED
 	normal.border_width_bottom = BORDER_MED
-	normal.border_color = Color(GOLD, ALPHA_SUBTLE)
-	normal.shadow_size = 4
-	normal.shadow_color = Color(0, 0, 0, 0.5)
-	normal.shadow_offset = Vector2(2, 2)
+	normal.border_color = Color(GOLD, 0.42)
+	# 浮雕常态：向下 3px 黑影 = 按钮"嵌"在面板上
+	normal.anti_aliasing = true
+	normal.shadow_size = 7
+	normal.shadow_color = Color(SHADOW_CAST.r, SHADOW_CAST.g, SHADOW_CAST.b, 0.45)
+	normal.shadow_offset = Vector2(0, 3)
 
 	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color(INK, 0.85)
-	hover.border_color = Color(GOLD, 0.7)
+	hover.bg_color = Color(INK_SOFT, 0.95)
+	hover.border_color = Color(GOLD, 0.95)
+	# 悬停：影子换成金色外发光，按钮"浮起"
+	hover.shadow_color = Color(GOLD, 0.30)
+	hover.shadow_size = 12
+	hover.shadow_offset = Vector2(0, 1)
 
 	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color(INK)
-	pressed.border_color = Color(GOLD)
+	pressed.bg_color = Color(INK).darkened(0.2)
+	pressed.border_color = GOLD
+	pressed.shadow_size = 2
+	pressed.shadow_offset = Vector2(0, 1)
+	pressed.shadow_color = Color(0, 0, 0, 0.55)
+	pressed.content_margin_top = 2
 
 	var disabled := normal.duplicate() as StyleBoxFlat
 	disabled.bg_color = Color(INK, 0.4)
@@ -201,6 +231,9 @@ static func apply_label(label: Label, font_size: int = FONT_MD, color: Color = P
 	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
 	label.add_theme_constant_override("shadow_offset_x", 1)
 	label.add_theme_constant_override("shadow_offset_y", 1)
+	# 描边：让羊皮字在 3D 战场上（草地/海面/雪地）依然立得住
+	label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.50))
+	label.add_theme_constant_override("outline_size", 2 if font_size >= FONT_XL else 1)
 
 ## 血条颜色
 static func health_bar_color(pct: float) -> Color:
@@ -235,11 +268,15 @@ static func primary_button_styles(font_size: int = FONT_LG) -> Dictionary:
 	normal.shadow_size = 7
 	normal.shadow_color = Color(0.16, 0.08, 0.02, 0.55)
 	normal.shadow_offset = Vector2(0, 4)
+	normal.anti_aliasing = true
 
 	var hover := normal.duplicate() as StyleBoxFlat
 	hover.bg_color = Color(1.0, 0.80, 0.35)
 	hover.border_color = Color(1.0, 0.97, 0.82, 1.0)
-	hover.shadow_size = 9
+	# 金色外发光：hover 时按钮像被烛火照亮
+	hover.shadow_color = Color(1.0, 0.82, 0.40, 0.45)
+	hover.shadow_size = 15
+	hover.shadow_offset = Vector2(0, 2)
 
 	var pressed := normal.duplicate() as StyleBoxFlat
 	pressed.bg_color = Color(0.73, 0.49, 0.15)
@@ -268,10 +305,14 @@ static func danger_button_styles(font_size: int = FONT_LG) -> Dictionary:
 	normal.shadow_size = 4
 	normal.shadow_color = Color(0, 0, 0, 0.5)
 	normal.shadow_offset = Vector2(2, 2)
+	normal.anti_aliasing = true
 
 	var hover := normal.duplicate() as StyleBoxFlat
 	hover.bg_color = VERMILION.lightened(0.15)
 	hover.border_color = Color.WHITE
+	hover.shadow_color = Color(VERMILION, 0.55)
+	hover.shadow_size = 12
+	hover.shadow_offset = Vector2(0, 1)
 
 	var pressed := normal.duplicate() as StyleBoxFlat
 	pressed.bg_color = VERMILION.darkened(0.2)
@@ -294,10 +335,14 @@ static func muted_button_styles(font_size: int = FONT_MD) -> Dictionary:
 	normal.set_corner_radius_all(RADIUS_MD)
 	normal.set_border_width_all(BORDER_THIN)
 	normal.border_color = Color(STONE, ALPHA_BORDER)
+	normal.anti_aliasing = true
+	normal.shadow_size = 3
+	normal.shadow_color = Color(0, 0, 0, 0.30)
+	normal.shadow_offset = Vector2(0, 2)
 
 	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color(INK, 0.9)
-	hover.border_color = Color(PARCHMENT, 0.6)
+	hover.bg_color = Color(INK_SOFT, 0.92)
+	hover.border_color = Color(PARCHMENT, 0.72)
 
 	var pressed := normal.duplicate() as StyleBoxFlat
 	pressed.bg_color = Color(INK)
@@ -382,6 +427,9 @@ static func command_button_styles(font_size: int = FONT_XS) -> Dictionary:
 	var hover := normal.duplicate() as StyleBoxFlat
 	hover.bg_color = Color(INK)
 	hover.border_color = Color(GOLD, 0.7)
+	hover.shadow_color = Color(GOLD, 0.22)
+	hover.shadow_size = 7
+	hover.shadow_offset = Vector2(0, 0)
 
 	var pressed := normal.duplicate() as StyleBoxFlat
 	pressed.bg_color = Color(GOLD, 0.25)
@@ -409,6 +457,8 @@ static func make_section_title(text: String, color: Color = GOLD, font_size: int
 	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
 	l.add_theme_constant_override("shadow_offset_x", 1)
 	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.50))
+	l.add_theme_constant_override("outline_size", 2)
 	return l
 
 ## 资源筹码样式（黑底 + 资源色描边）
@@ -445,7 +495,7 @@ static func entity_emoji(entity_id: int, entity_type: int = -1) -> String:
 		0: return "💰"   # 金矿
 		1: return "🌲"   # 树林
 		2: return "⛰️"  # 石矿
-		3: return "🌾"   # 农田
+		3: return "🫐"   # 野果丛
 		4: return "🛢️"  # 油田
 	if entity_type == 1:  # 建筑
 		match entity_id:
@@ -526,3 +576,45 @@ static func pulse(node: CanvasItem, amount: float = 1.05, dur: float = 0.7) -> v
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_property(node, "scale", Vector2.ONE, dur) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+# ── 鎏金装饰层 ───────────────────────────────────────────
+# 给面板叠「内层象牙线 + 四角 L 形金饰」。只画线，不挡鼠标，不参与布局。
+# 挂在 PanelContainer 上时会被容器排到内容区，实际效果是往里收一个边框宽度。
+const GILDED_FRAME := preload("res://scripts/ui/GildedFrame.gd")
+const PAPER_GRAIN := preload("res://assets/ui/paper_grain.png")
+
+## 纸纹叠层：给面板铺一层可平铺的噪点，纯色块就不会像 CSS 色块了。
+## 只做视觉，不挡鼠标；重复调用不会叠加（按节点名去重）。
+static func paper(panel: Control, alpha: float = 0.055) -> void:
+	if panel == null or not is_instance_valid(panel):
+		return
+	if panel.has_node("PaperGrain"):
+		return
+	var t := TextureRect.new()
+	t.name = "PaperGrain"
+	t.texture = PAPER_GRAIN
+	t.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_TILE
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t.modulate = Color(1, 1, 1, alpha)
+	panel.add_child(t)
+	t.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+static func gild(panel: Control, radius: float = 12.0, inset: float = 7.0, corner_len: float = 20.0) -> Control:
+	if panel == null or not is_instance_valid(panel):
+		return null
+	paper(panel)
+	for c in panel.get_children():
+		if c.get_script() == GILDED_FRAME:
+			return c as Control
+	var f := GILDED_FRAME.new() as Control
+	f.set("radius", radius)
+	f.set("inset", inset)
+	f.set("ornament_inset", inset + 1.0)
+	f.set("corner_len", corner_len)
+	f.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(f)
+	f.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	f.queue_redraw()
+	return f
