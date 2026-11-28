@@ -16,7 +16,6 @@ import traceback
 import bpy
 from mathutils import Vector
 
-ROWS = ["主城"]
 ROW_SPACING = 4.0
 COL_SPACING = 8.0
 
@@ -119,11 +118,17 @@ def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     glbdir = os.path.abspath("models/medieval")
     outdir = glbdir
+    rows = ["主城"]
+    suffix = ""
     for i, a in enumerate(args):
         if a == "--glbdir":
             glbdir = os.path.abspath(args[i + 1])
         elif a == "--out":
             outdir = os.path.abspath(args[i + 1])
+        elif a == "--rows":
+            rows = [r for r in args[i + 1].split(",") if r]
+        elif a == "--suffix":
+            suffix = args[i + 1]
     os.makedirs(outdir, exist_ok=True)
 
     reset()
@@ -139,8 +144,8 @@ def main():
     ground.data.materials.append(mat)
 
     points = []
-    row_count = len(ROWS)
-    for row_index, name in enumerate(ROWS):
+    row_count = len(rows)
+    for row_index, name in enumerate(rows):
         for tier in range(1, 6):
             path = os.path.join(glbdir, "%s_Lv%d.glb" % (name, tier))
             if not os.path.exists(path):
@@ -158,7 +163,7 @@ def main():
                 for corner in ob.bound_box:
                     points.append(ob.matrix_world @ Vector(corner))
             if row_index == 0:
-                label_y = -4.2
+                label_y = -6.4
                 add_label("Lv.%d" % tier, (tier - 3) * COL_SPACING, label_y, 0.15)
                 points.append(Vector(((tier - 3) * COL_SPACING, label_y, 0.15)))
 
@@ -173,7 +178,7 @@ def main():
     area_light("rim", (2.0, 18.0, 13.0), center, 12.0, 3200.0, (1.0, 0.90, 0.78))
 
     frame_camera(cam, scene, points)
-    path = os.path.join(outdir, "preview-level-tiers.png")
+    path = os.path.join(outdir, "preview-level-tiers%s.png" % suffix)
     scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
     print("[levels] rendered %s" % path)

@@ -29,6 +29,8 @@ from mathutils import Vector
 # 手绘模式：每个材质一张无缝贴图 + 顶点色（AO / 假光照 / 每面随机明暗）
 TEXTURES = {"enabled": False, "dir": "", "mats": {}}
 TIER = 3  # 当前生成的建筑等级（1~5），由 main() 循环设置
+# 带庭院的建筑：等级结构件按整体包围盒布置，但跳过正面门廊，避免门廊落到院墙上
+COMPOUND_BUILDINGS = {'兵营', '民居'}
 UV_METERS = 1.7  # 一张 256px 贴图铺多少米，决定砖块/木纹的物理尺寸
 SHADOW_TINT = (0.76, 0.74, 0.83)  # 顶点色里的阴影色（偏冷，手绘习惯）
 
@@ -437,57 +439,88 @@ def finish_handpainted_colors(obj):
 
 
 def apply_tier_style(obj):
-    """给 Lv3+ 的建筑加结构件，让升级不只是换材质：
-    Lv3 石基座 + 转角扶壁；Lv4 四角小塔；Lv5 塔楼加高 + 金色饰带。
-    结构件都控制在原模型包围盒内，避免升级后整体尺寸被重新缩放。"""
-    if TIER < 3:
+    """按等级叠加结构件，让升级不只是换材质：
+    Lv2 木构斜撑；Lv3 石基座 + 大转角扶壁 + 正面门廊；
+    Lv4 四角塔楼；Lv5 塔楼加高 + 金色塔尖/饰带。"""
+    if TIER < 2:
         return obj
     lo = Vector([min((obj.matrix_world @ Vector(c))[i] for c in obj.bound_box) for i in range(3)])
     hi = Vector([max((obj.matrix_world @ Vector(c))[i] for c in obj.bound_box) for i in range(3)])
     center = (lo + hi) / 2.0
     size = hi - lo
-    prefix = obj.name + "_风格"
+    prefix = obj.name + "_等级"
+    is_compound = any(obj.name.startswith(n) for n in COMPOUND_BUILDINGS)
     parts = []
+    if TIER >= 2:
+        # 木构斜撑：贴在四面墙上的 X 形支撑
+        brace_len = size.y * 0.46
+        # 前后墙的斜撑要在墙面（XZ 平面）内倾斜，绕 Y 轴转；侧墙绕 X 轴转
+        for sy in (-1, 1):
+            for sgn in (-1, 1):
+                parts.append(box(prefix + "_斜撑_%d%d" % (sy, sgn),
+                                 (center.x, center.y + size.z / 2.0 * 0.985 * sy, lo.z + size.y * 0.34),
+                                 (0.10, 0.14, brace_len), "wood_dark",
+                                 rot=(0.0, math.radians(32.0 * sgn), 0.0), bevel=0.0))
+        for sx in (-1, 1):
+            for sgn in (-1, 1):
+                parts.append(box(prefix + "_侧斜撑_%d%d" % (sx, sgn),
+                                 (center.x + size.x / 2.0 * 0.985 * sx, center.y, lo.z + size.y * 0.34),
+                                 (0.14, 0.10, brace_len), "wood_dark",
+                                 rot=(math.radians(32.0 * sgn), 0.0, 0.0), bevel=0.0))
     if TIER >= 3:
-        parts.append(box(prefix + "_石基座", (center.x, center.y, lo.z + 0.09),
-                         (size.x * 1.04, size.z * 1.04, 0.18), "stone_dark", bevel=0.02))
+        parts.append(box(prefix + "_石基座", (center.x, center.y, lo.z + 0.12),
+                         (size.x * 1.05, size.z * 1.05, 0.24), "stone_dark", bevel=0.02))
         for sx in (-1, 1):
             for sy in (-1, 1):
                 parts.append(box(prefix + "_扶壁_%d%d" % (sx, sy),
-                                 (center.x + size.x * 0.44 * sx,
-                                  center.y + size.z * 0.44 * sy,
-                                  lo.z + size.y * 0.28),
-                                 (0.20, 0.20, size.y * 0.55), "stone_mid", bevel=0.015))
+                                 (center.x + size.x * 0.455 * sx,
+                                  center.y + size.z * 0.455 * sy,
+                                  lo.z + size.y * 0.30),
+                                 (0.30, 0.30, size.y * 0.70), "stone_mid", bevel=0.02))
+        # 正面门廊：四根石柱 + 斜雨棚（带庭院的建筑跳过，避免门廊落到院墙上）
+        porch_y = center.y - size.z / 2.0 * 0.94
+        if is_compound:
+            porch_y = None
+        if porch_y is not None:
+            for sx in (-1.5, -0.5, 0.5, 1.5):
+                parts.append(box(prefix + "_门廊柱_%.1f" % sx,
+                                 (center.x + sx * size.x * 0.16, porch_y, lo.z + size.y * 0.26),
+                                 (0.24, 0.24, size.y * 0.52), "stone_mid", bevel=0.015))
+            parts.append(box(prefix + "_门廊顶", (center.x, porch_y - 0.35, lo.z + size.y * 0.55),
+                             (size.x * 0.72, 1.30, 0.16), "team_shingle",
+                             rot=(math.radians(18.0), 0.0, 0.0), bevel=0.02))
     if TIER >= 4:
-        tower_h = size.y * (0.66 if TIER == 4 else 0.78)
+        tower_h = size.y * (0.80 if TIER == 4 else 0.92)
+        tower_r = 0.30 if TIER == 4 else 0.36
         for sx in (-1, 1):
             for sy in (-1, 1):
-                tx = center.x + size.x * 0.40 * sx
-                ty = center.y + size.z * 0.40 * sy
+                tx = center.x + size.x * 0.42 * sx
+                ty = center.y + size.z * 0.42 * sy
                 parts.append(cyl(prefix + "_角塔_%d%d" % (sx, sy),
-                                 (tx, ty, lo.z + tower_h * 0.5), 0.24, tower_h,
+                                 (tx, ty, lo.z + tower_h * 0.5), tower_r, tower_h,
                                  "stone_light", verts=8))
                 parts.append(cone(prefix + "_塔顶_%d%d" % (sx, sy),
-                                  (tx, ty, lo.z + tower_h + 0.30), 0.32, 0.60,
+                                  (tx, ty, lo.z + tower_h + 0.34), tower_r + 0.12, 0.72,
                                   "team_shingle", verts=8))
                 if TIER >= 5:
                     parts.append(box(prefix + "_塔尖_%d%d" % (sx, sy),
-                                     (tx, ty, lo.z + tower_h + 0.64), (0.10, 0.10, 0.20),
+                                     (tx, ty, lo.z + tower_h + 0.78), (0.12, 0.12, 0.22),
                                      "gold", bevel=0.0))
     if TIER >= 5:
-        band_z = lo.z + size.y * 0.22
-        parts.append(box(prefix + "_金带_x", (center.x, center.y + size.z / 2 * 0.985,
-                                              band_z), (size.x * 1.02, 0.06, 0.08), "gold",
-                         bevel=0.0))
-        parts.append(box(prefix + "_金带_x2", (center.x, center.y - size.z / 2 * 0.985,
-                                               band_z), (size.x * 1.02, 0.06, 0.08), "gold",
-                         bevel=0.0))
-        parts.append(box(prefix + "_金带_z", (center.x + size.x / 2 * 0.985, center.y,
-                                              band_z), (0.06, size.z * 1.02, 0.08), "gold",
-                         bevel=0.0))
-        parts.append(box(prefix + "_金带_z2", (center.x - size.x / 2 * 0.985, center.y,
-                                               band_z), (0.06, size.z * 1.02, 0.08), "gold",
-                         bevel=0.0))
+        for frac in (0.14,):
+            bz = lo.z + size.y * frac
+            parts.append(box(prefix + "_金带前", (center.x, center.y + size.z / 2.0 * 0.985,
+                                                  bz), (size.x * 1.04, 0.07, 0.10), "gold",
+                             bevel=0.0))
+            parts.append(box(prefix + "_金带后", (center.x, center.y - size.z / 2.0 * 0.985,
+                                                  bz), (size.x * 1.04, 0.07, 0.10), "gold",
+                             bevel=0.0))
+            parts.append(box(prefix + "_金带侧", (center.x + size.x / 2.0 * 0.985,
+                                                  center.y, bz), (0.07, size.z * 1.04, 0.10),
+                             "gold", bevel=0.0))
+            parts.append(box(prefix + "_金带侧2", (center.x - size.x / 2.0 * 0.985,
+                                                   center.y, bz), (0.07, size.z * 1.04, 0.10),
+                             "gold", bevel=0.0))
     if not parts:
         return obj
     bpy.ops.object.select_all(action="DESELECT")
@@ -501,10 +534,27 @@ def apply_tier_style(obj):
     return bpy.context.object
 
 
+def _make_rotor(parts, name, pivot):
+    """把风车叶片等零件合成一个以轮毂为原点的子节点，供 Godot 运行时旋转。"""
+    if not parts:
+        return None
+    obj = join(parts, name)
+    bpy.context.scene.cursor.location = pivot
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+    bpy.context.scene.cursor.location = (0.0, 0.0, 0.0)
+    obj.name = name
+    obj.data.name = name
+    return obj
+
+
 def export_glb(obj, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
+    # 可旋转子节点（仓库风车叶片）也要一起导出
+    for child in obj.children_recursive:
+        child.select_set(True)
     bpy.context.view_layer.objects.active = obj
     kwargs = dict(
         filepath=path,
@@ -790,6 +840,31 @@ def build_house():
         p.append(box("hwin_side_g_%d" % sy, (-1.98, 0.55 * sy, 1.90), (0.06, 0.46, 0.54),
                      "window", bevel=0.0))
 
+    # 小院：木栅栏 + 菜圃 + 柴堆，让民房更容易和仓库区分
+    yard_front = -4.15
+    yard_back = -1.55
+    yard_mid = (yard_front + yard_back) / 2.0
+    yard_depth = yard_back - yard_front
+    p.append(box("民居_院地", (0, yard_mid, 0.08), (4.30, yard_depth, 0.16), "soil",
+                 bevel=0.02))
+    for sx in (-1, 1):
+        for i in range(3):
+            y = yard_front + 0.3 + i * (yard_depth - 0.6) / 2.0
+            p.append(box("民居_栅柱_%d_%d" % (sx, i), (2.05 * sx, y, 0.55),
+                         (0.12, 0.12, 0.90), "wood_dark", bevel=0.0))
+        p.append(box("民居_栅杆_%d" % sx, (2.05 * sx, yard_mid, 0.85), (0.09, yard_depth, 0.09),
+                     "wood", bevel=0.0))
+    p.append(box("民居_菜圃土", (0.90, yard_mid, 0.18), (1.70, yard_depth - 0.3, 0.20),
+                 "soil", bevel=0.02))
+    for i in range(4):
+        xx = 0.30 + i * 0.40
+        p.append(box("民居_菜苗_%d" % i, (xx, yard_mid, 0.32), (0.24, yard_depth - 0.4, 0.20),
+                     "crop", bevel=0.03))
+    # 柴堆
+    for i in range(4):
+        p.append(cyl("民居_柴_%d" % i, (-1.55, yard_mid + 0.30 - i * 0.18, 0.16 + (i % 2) * 0.16),
+                     0.09, 0.90, "wood", verts=6, rot=(0.0, math.pi / 2.0, 0.0)))
+    p.append(cyl("民居_院水桶", (-1.50, yard_front + 0.45, 0.42), 0.22, 0.55, "wood", verts=10))
     return join(p, "民居")
 
 
@@ -871,6 +946,60 @@ def build_barracks():
                      (0.82, 0.06, 0.52), "team_cloth", bevel=0.0))
         p.append(box("bar_shield_%d" % sx, (1.55 * sx, -2.32, 2.30),
                      (0.40, 0.10, 0.52), "metal", bevel=0.02))
+    # 庭院：前场围墙 + 操练道具，整体占地接近正方形，远看更容易辨认
+    yard_front = -4.70
+    yard_back = -2.45
+    yard_mid = (yard_front + yard_back) / 2.0
+    yard_depth = yard_back - yard_front
+    p.append(box("兵营_庭院地面", (0, yard_mid, 0.10), (7.20, yard_depth, 0.20),
+                 "stone_mid", bevel=0.02))
+    for sx in (-1, 1):
+        p.append(box("兵营_院墙侧_%d" % sx, (3.42 * sx, yard_mid, 0.58),
+                     (0.36, yard_depth, 1.16), "stone_light", bevel=0.02))
+        p += merlon_line("兵营_院垛侧_%d" % sx, "y", yard_front + 0.30, yard_back - 0.30,
+                         3.42 * sx, 1.16, 0.46, 0.30, 0.26, 0.40, "stone_light")
+    for sx in (-1, 1):
+        p.append(box("兵营_院墙前_%d" % sx, (2.10 * sx, yard_front, 0.58),
+                     (3.00, 0.36, 1.16), "stone_light", bevel=0.02))
+        p += merlon_line("兵营_院垛前_%d" % sx, "x", 0.62 * sx, 3.58 * sx, yard_front,
+                         1.16, 0.46, 0.30, 0.26, 0.40, "stone_light")
+    for sx in (-1, 1):
+        p.append(box("兵营_院门柱_%d" % sx, (0.55 * sx, yard_front, 0.80),
+                     (0.30, 0.44, 1.60), "stone_mid", bevel=0.02))
+    p.append(box("兵营_院门梁", (0, yard_front, 1.62), (1.60, 0.40, 0.26),
+                 "wood_dark", bevel=0.0))
+    # 兵器架（长枪/剑）
+    for sx in (-1, 1):
+        p.append(box("兵营_兵器架柱_%d" % sx, (-2.30 + 1.10 * sx, yard_front + 1.35, 0.75),
+                     (0.14, 0.14, 1.50), "wood_dark", bevel=0.0))
+    p.append(box("兵营_兵器架横", (-1.75, yard_front + 1.35, 1.42), (2.60, 0.12, 0.12),
+                 "wood", bevel=0.0))
+    for i in range(5):
+        x = -2.80 + i * 0.53
+        p.append(box("兵营_长枪_%d" % i, (x, yard_front + 1.35, 1.95),
+                     (0.07, 0.07, 1.60), "wood", bevel=0.0))
+        p.append(box("兵营_枪头_%d" % i, (x, yard_front + 1.35, 2.82),
+                     (0.11, 0.11, 0.28), "metal", bevel=0.0))
+    # 训练木桩
+    p.append(box("兵营_木桩", (2.30, yard_front + 1.45, 0.95), (0.20, 0.20, 1.70),
+                 "wood_dark", bevel=0.0))
+    p.append(box("兵营_木桩横臂", (2.30, yard_front + 1.45, 1.55), (1.30, 0.16, 0.16),
+                 "wood", bevel=0.0))
+    p.append(box("兵营_木桩草身", (2.30, yard_front + 1.45, 1.05), (0.52, 0.42, 0.62),
+                 "thatch", bevel=0.04))
+    # 耙子（靠在侧面院墙上）
+    p.append(cyl("兵营_耙子柄", (3.10, yard_front + 0.55, 0.85), 0.045, 1.70, "wood_dark",
+                 verts=6, rot=(math.radians(-16.0), 0.0, 0.0)))
+    p.append(box("兵营_耙子横梁", (3.10, yard_front + 0.78, 0.10), (0.95, 0.09, 0.09),
+                 "wood", bevel=0.0))
+    for i in range(6):
+        p.append(box("兵营_耙齿_%d" % i, (2.68 + i * 0.165, yard_front + 0.78, 0.035),
+                     (0.05, 0.05, 0.20), "metal", bevel=0.0))
+    # 草垛与水桶
+    for i, x in enumerate((-3.05, -2.55)):
+        p.append(box("兵营_草垛_%d" % i, (x, yard_front + 0.62, 0.48), (0.70, 0.60, 0.62),
+                     "thatch", bevel=0.04))
+    p.append(cyl("兵营_水桶", (-0.45, yard_front + 0.55, 0.55), 0.28, 0.70, "wood", verts=10))
     return join(p, "兵营")
 
 
@@ -1565,15 +1694,16 @@ def build_warehouse():
                  rot=(math.pi / 2.0, 0.0, 0.0)))
     p.append(cyl("仓库_风车轴", (0, -2.20, 4.60), 0.10, 0.60, "metal", verts=8,
                  rot=(math.pi / 2.0, 0.0, 0.0)))
+    rotor_parts = []
     for k in range(4):
         a = math.pi * 0.25 + math.pi * 0.5 * k
         dx, dz = math.sin(a), math.cos(a)
         cx, cz = dx * 1.55, 4.60 + dz * 1.55
-        p.append(box("仓库_风车杆_%d" % k, (cx, -2.58, cz), (0.14, 0.08, 3.10),
-                     "wood_dark", rot=(0.0, a, 0.0), bevel=0.0))
+        rotor_parts.append(box("仓库_风车杆_%d" % k, (cx, -2.58, cz), (0.14, 0.08, 3.10),
+                               "wood_dark", rot=(0.0, a, 0.0), bevel=0.0))
         px, pz = cx + math.cos(a) * 0.52, cz - math.sin(a) * 0.52
-        p.append(box("仓库_风车叶_%d" % k, (px, -2.62, pz), (0.92, 0.05, 2.30),
-                     "plaster", rot=(0.0, a, 0.0), bevel=0.0))
+        rotor_parts.append(box("仓库_风车叶_%d" % k, (px, -2.62, pz), (0.92, 0.05, 2.30),
+                               "plaster", rot=(0.0, a, 0.0), bevel=0.0))
     # 货物
     p.append(box("仓库_木箱_a", (2.85, -2.30, 0.62), (0.85, 0.80, 0.80), "wood", bevel=0.02))
     p.append(box("仓库_木箱_b", (2.85, -2.30, 1.28), (0.70, 0.68, 0.55), "wood_dark", bevel=0.02))
@@ -1582,7 +1712,11 @@ def build_warehouse():
         p.append(cyl("仓库_木桶_%d" % i, (x, -2.55, 0.52), 0.33, 0.85, "wood", verts=10))
     p.append(box("仓库_麻袋_a", (3.05, 2.05, 0.55), (0.62, 0.55, 0.70), "plaster", bevel=0.05))
     p.append(box("仓库_麻袋_b", (2.45, 2.10, 0.50), (0.58, 0.52, 0.62), "plaster", bevel=0.05))
-    return join(p, "仓库")
+    obj = join(p, "仓库")
+    rotor = _make_rotor(rotor_parts, "windmill-rotor", (0.0, -2.58, 4.60))
+    if rotor is not None:
+        rotor.parent = obj
+    return obj
 
 
 # ---------------------------------------------------------------- 模型：船坞
@@ -2265,10 +2399,16 @@ def main():
             obj = apply_tier_style(obj)
             if TEXTURES["enabled"]:
                 finish_handpainted_colors(obj)
+                for child in obj.children_recursive:
+                    if child.type == "MESH":
+                        finish_handpainted_colors(child)
             export_glb(obj, os.path.join(outdir, "%s_Lv%d.glb" % (name, tier)))
             if tier == 3:
                 default_obj = obj
             else:
+                # 连同风车等可旋转子节点一起删掉，避免下一级重名成 .001/.002
+                for child in list(obj.children_recursive):
+                    bpy.data.objects.remove(child, do_unlink=True)
                 bpy.data.objects.remove(obj, do_unlink=True)
         # Lv3 变体同时导出为默认模型，供预览脚本、菜单展示等不带等级的引用使用
         if default_obj is not None:

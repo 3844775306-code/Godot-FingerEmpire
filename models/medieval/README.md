@@ -41,23 +41,34 @@
 
 ## 等级模型变体（Lv.1~Lv.5）
 
-每个建筑按等级生成 5 套模型，升级时**直接换模型**，不只是换颜色：
+每个建筑按等级生成 5 套模型，升级时**直接换模型**，材料和形制逐级变化：
 
-| 等级 | 建筑材料 | 形制变化 |
+| 等级 | 建筑材料 | 结构变化 |
 |------|----------|----------|
-| Lv.1 | 木材 + 茅草顶 | 最朴素的木构小屋/木塔 |
-| Lv.2 | 灰泥木构 + 瓦顶 | 木石混构，墙面抹灰 |
-| Lv.3 | 石砌 + 石板顶 | 加**石基座 + 四角扶壁** |
-| Lv.4 | 精石（白石材） | 加**四角小塔**（阵营色锥顶） |
-| Lv.5 | 大理石 + 金饰 | 角塔加高 + **金色塔尖 + 金色饰带** |
+| Lv.1 | 木材 + 茅草顶 | 最朴素的木构 |
+| Lv.2 | 灰泥木构 + 瓦顶 | 墙面加**木斜撑（X 形）** |
+| Lv.3 | 石砌 + 石板顶 | **石基座 + 转角扶壁 + 正面门廊** |
+| Lv.4 | 精石（白石材） | **四角塔楼**（阵营色锥顶） |
+| Lv.5 | 大理石 + 金饰 | 塔楼加高 + **金色塔尖 + 金色饰带** |
 
 - 文件名：`<建筑名>_Lv1.glb` ~ `<建筑名>_Lv5.glb`；`<建筑名>.glb` 是 Lv.3 默认版（菜单、预览用）；
-- `RTSConfig.get_entity_model(id, level)` 会按等级返回对应变体；
+- `RTSConfig.get_entity_model(id, level)` 按等级返回对应变体；
 - 客户端 `ClientRenderer._reload_building_model_for_level()` 在升级刷新时换模型，服务端升级时 `_apply_entity_model()` 同步换；
 - 等级标识（旗帜数量 = 等级、底座色环颜色）仍然保留，和模型变体叠加；
 - 城墙、农田不走等级变体：城墙继续用 `WallTierVisual` 的木墙→粗石→精石程序化材质；
-- 贴图源改成 JPEG（`textures/*.jpg`），GLB 直接内嵌 JPEG 字节，5 套变体包体才可控；
-- 预览：`preview-level-tiers.png`（主城 / 兵营 × Lv.1~Lv.5）。
+- 贴图源是 JPEG（`textures/*.jpg`），GLB 直接内嵌 JPEG 字节，5 套变体包体才可控；
+- 预览：`preview-level-tiers.png`（主城 Lv.1~5）、`preview-level-tiers-barracks.png`（兵营 Lv.1~5）。
+
+### 庭院
+
+- **兵营**：前院围墙 + 院门，院内兵器架、长枪、训练木桩、草垛、水桶和一把靠在墙上的**耙子**，整体占地接近正方形；
+- **民居**：木栅小院 + 菜圃 + 柴堆 + 水桶；
+- 庭院计入包围盒，等级结构件（扶壁/角塔）按"建筑 + 庭院"整体布置。
+
+### 仓库风车
+
+`仓库_Lv*.glb` 里风车叶片是单独子节点 `windmill-rotor`（原点在轮毂），
+`WindmillAnimator` 每帧绕 Z 轴旋转它；旧模型 `rotate-x` 的 X 轴旋转仍兼容。
 
 ## 城墙接入注意（改了 3 个地方）
 
@@ -79,7 +90,7 @@
 - `preview-castle-keep.png` — 主城特写
 - `preview-walls.png` — 两个城墙模块
 - `preview-team-colors.png` — 阵营主色对比（同一栋兵营 × 6 色）
-- `preview-level-tiers.png` — 等级模型变体对比（主城 / 兵营 × Lv.1~Lv.5）
+- `preview-level-tiers.png` / `preview-level-tiers-barracks.png` — 等级变体对比
 - `medieval-set.blend` — 可编辑源文件（贴图已打包）
 - `previews.blend` — 预览渲染场景
 
