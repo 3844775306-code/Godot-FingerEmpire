@@ -151,9 +151,19 @@ addons/                编辑器与运行时插件（见下）
 
 [export_presets.cfg](export_presets.cfg) 已配置 Windows、Android、iOS、Web 四个预设。导出前需在 Godot 中安装对应版本的导出模板；Steam 相关导出需保证 `steam_appid.txt` 与 `steam_api64.dll` 位于可执行文件同级目录。
 
+## 一起开发（GitHub 协作）
+
+仓库地址：<https://github.com/3844775306-code/Godot-FingerEmpire>
+
+1. 让仓库所有者在 **Settings → Collaborators** 里把你的 GitHub 账号加为协作者（Write 权限）；
+2. `git clone` 后用 Godot 4.7 打开 `project.godot`，等待首次导入；
+3. 按 [CONTRIBUTING.md](CONTRIBUTING.md) 的分支/提交/版本/发布规范协作；
+4. 新功能从 `feature/xxx` 分支开发，开 Pull Request 给另一个人 Review 后合并；
+5. 遇到 Bug 或想法，用仓库的 Issue 模板记录（`.github/ISSUE_TEMPLATE/`）。
+
 ## 开发约定
 
-详见 [CLAUDE.md](CLAUDE.md)：
+详见 [CLAUDE.md](CLAUDE.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)：
 
 - **GDScript 一律使用 Tab 缩进**，禁止空格缩进与混用
 - 提交信息需包含修改时间、修改原因与改动文件清单
