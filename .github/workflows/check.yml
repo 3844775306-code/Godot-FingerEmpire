@@ -1,0 +1,41 @@
+name: 项目检查
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  ai-arch-gate:
+    name: AI 架构门禁 + 仓库规范
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: AI 架构门禁（R1~R4）
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/ai_check_gate.ps1
+
+      - name: 检查禁止入库的目录
+        shell: pwsh
+        run: |
+          $bad = @('build/', 'android/', '.godot/')
+          $tracked = git ls-files
+          $found = @()
+          foreach ($b in $bad) {
+            if ($tracked | Where-Object { $_ -like "$b*" }) { $found += $b }
+          }
+          if ($found.Count -gt 0) {
+            Write-Error "以下目录不应提交：$($found -join ', ')"
+            exit 1
+          }
+          Write-Host "仓库目录检查通过"
+
+      - name: 检查项目入口文件
+        shell: pwsh
+        run: |
+          if (-not (Test-Path project.godot)) { Write-Error "缺少 project.godot"; exit 1 }
+          Write-Host "project.godot 存在"
