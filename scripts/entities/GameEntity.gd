@@ -699,7 +699,15 @@ func _load_banner(pos: Vector3) -> Node3D:
 
 const GROUP_COLORS = [Color.RED, Color.BLUE, Color.GREEN, Color.YELLOW, Color.ORANGE, Color.PURPLE, Color.CYAN, Color.MAGENTA, Color.WHITE, Color.GRAY]
 
+var _ui_selected: bool = false   # 只用来判断选中状态的跳变，避免拖框时每帧都响
+
 func set_selected(selected: bool):
+	# 首次选中时给一声提示音；不同兵种 / 建筑用不同音色（框选同一批只响一次）。
+	if selected and not _ui_selected:
+		var voice := _select_voice_key()
+		if voice != "":
+			AudioManager.play_ui(voice)
+	_ui_selected = selected
 	# 选中指示改成「模型边缘发光」（反向外壳描边），脚下的绿色选中环不再显示：
 	# 环贴在地面上，单位一跑就露馅；描边挂在模型表面，跟着骨骼动画一起动，
 	# 与战场融合得更好。环节点保留（模型里可能已经建好），只是永远隐藏。
@@ -712,6 +720,26 @@ func set_selected(selected: bool):
 			_show_garrison_marker()
 	else:
 		_hide_garrison_marker()
+
+# 选中应答音按实体类型分流：建筑一口低钟、攻城器械沉铁、
+# 农民/采集船是工具轻击、远程是弓弦、跑得快的算骑兵，其余走步兵号角。
+# 资源点不给应答音（选中它不代表下达任何命令），返回空串表示不播。
+func _select_voice_key() -> String:
+	if entity_type == 1:
+		return "unit_select_building"
+	if entity_type != 2:
+		return ""
+	if SiegeAttackAnim.is_siege(entity_id):
+		return "unit_select_siege"
+	var cfg: Dictionary = EntityDatabase.get_config(entity_id)
+	var gatherable = cfg.get("gatherable_resources", [])
+	if (gatherable is Array and not gatherable.is_empty()) or entity_id in [5, 6]:
+		return "unit_select_worker"
+	if attack_range >= 3.0:
+		return "unit_select_archer"
+	if speed >= 2.4:
+		return "unit_select_cavalry"
+	return "unit_select"
 
 # 描边颜色：己方亮绿、其它亮红，和原来选中环的语义一致。
 # 单机里 player_team 由 battle_manager 提供（联机按自己的队伍），拿不到时退回 team 0。

@@ -297,6 +297,7 @@ func _create_stats_capsule() -> void:
 	row.move_child(tribute_btn, 0)
 	_stats_capsule.gui_input.connect(_on_stats_capsule_input)
 	add_child(_stats_capsule)
+	UITheme.gild(_stats_capsule, 10.0, 6.0, 16.0)
 	_create_dev_speed_button()
 
 # 开发者倍速按钮：只在调试构建 + 单机对局出现，不污染正式版和联机。
@@ -415,6 +416,7 @@ func _create_unit_stats_panel():
 	bg_style.border_color = Color(UITheme.GOLD, UITheme.ALPHA_BORDER)
 	bg.add_theme_stylebox_override("panel", bg_style)
 	unit_stats_panel.add_child(bg)
+	UITheme.gild(bg, 8.0, 6.0, 18.0)
 
 	var vb = VBoxContainer.new()
 	vb.position = Vector2(12, 10)
@@ -1457,6 +1459,7 @@ func _toggle_ai_command_log() -> void:
 	if not _ai_command_log_panel.visible:
 		_ai_command_log_panel.setup(_get_bm())
 	_ai_command_log_panel.toggle()
+	AudioManager.play_panel(_ai_command_log_panel.visible)
 
 # 顶部带重排：所有端共用一条横带，元素之间永远留出 TOP_MARGIN 级别的空隙。
 func _layout_top_band() -> void:
@@ -2493,6 +2496,7 @@ func _diplo_toggle_pressed():
 	_diplo_visible = _diplo_toggle_btn.button_pressed
 	if _diplo_panel:
 		_diplo_panel.visible = _diplo_visible
+		AudioManager.play_panel(_diplo_visible)
 
 # 外交状态快照：任何字段变化都会改变 hash → 触发重建
 func _diplo_snapshot() -> String:

@@ -49,7 +49,9 @@ func _build_ui() -> void:
 	close.position = Vector2(size.x - 42, 8)
 	close.custom_minimum_size = Vector2(30, 28)
 	UITheme.apply_muted_button(close, UITheme.FONT_MD)
-	close.pressed.connect(func(): visible = false)
+	close.pressed.connect(func():
+		AudioManager.play_panel(false)
+		visible = false)
 	add_child(close)
 
 	var tip := Label.new()
@@ -132,6 +134,7 @@ func open() -> void:
 	position = (vp - size) * 0.5
 	visible = true
 	move_to_front()
+	AudioManager.play_panel(true)
 
 func _process(delta: float) -> void:
 	if not visible:

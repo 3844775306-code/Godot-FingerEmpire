@@ -48,6 +48,7 @@ static func open(host: Node, provider: Node = null) -> void:
 	p.name = "ResearchPanel"
 	p.source_node = provider if provider != null else host
 	host.add_child(p)
+	AudioManager.play_panel(true)
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -109,7 +110,9 @@ func _build_shell() -> void:
 	close_btn.position = Vector2(1074, 16)
 	close_btn.size = Vector2(140, 40)
 	UITheme.apply_muted_button(close_btn, 17)
-	close_btn.pressed.connect(queue_free)
+	close_btn.pressed.connect(func():
+		AudioManager.play_panel(false)
+		queue_free())
 	_root_panel.add_child(close_btn)
 
 	_current_label = Label.new()
@@ -692,4 +695,5 @@ func _input(event: InputEvent) -> void:
 			_close_auto_panel()
 			return
 		if event.keycode == KEY_T:
+			AudioManager.play_panel(false)
 			queue_free()

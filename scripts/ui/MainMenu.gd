@@ -331,6 +331,7 @@ func _build_throne_layout() -> void:
 	belt.custom_minimum_size = Vector2(0, 92)
 	belt.add_theme_stylebox_override("panel", _map_panel_style())
 	layout.add_child(belt)
+	UITheme.gild(belt, 14.0, 6.0, 12.0)
 	var belt_margin = MarginContainer.new()
 	belt_margin.add_theme_constant_override("margin_left", 16)
 	belt_margin.add_theme_constant_override("margin_right", 16)
@@ -933,6 +934,7 @@ func _build_desktop_layout() -> void:
 	bot_panel.custom_minimum_size = Vector2(0, 142)
 	bot_panel.add_theme_stylebox_override("panel", UITheme.card_style(UITheme.GOLD))
 	layout.add_child(bot_panel)
+	UITheme.gild(bot_panel, 12.0, 7.0, 14.0)
 
 	var tip_margin = MarginContainer.new()
 	tip_margin.add_theme_constant_override("margin_left", 28)
@@ -1829,7 +1831,7 @@ func _create_settings_panel():
 	test.position = Vector2(280, 230)
 	test.size = Vector2(180, 45)
 	UITheme.apply_muted_button(test, UITheme.FONT_SM)
-	test.pressed.connect(func(): AudioManager.play_sfx("ui_click"))
+	# 点击音由 AudioManager 对全局按钮统一播放，这里不再重复挂 ui_click
 	panel.add_child(test)
 
 	# --- 命令模式 ---
@@ -2083,7 +2085,7 @@ func _create_settings_panel_mobile() -> void:
 	test.text = "🔊 测试音效"
 	test.custom_minimum_size = Vector2(0, UILayout.dp(36.0))
 	UITheme.apply_muted_button(test, UILayout.font_dp(11.0))
-	test.pressed.connect(func(): AudioManager.play_sfx("ui_click"))
+	# 点击音由 AudioManager 对全局按钮统一播放，这里不再重复挂 ui_click
 	vb.add_child(test)
 
 	vb.add_child(_mobile_section("命令模式", UITheme.PARCHMENT))

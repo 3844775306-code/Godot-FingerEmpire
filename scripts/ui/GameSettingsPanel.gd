@@ -29,6 +29,7 @@ func setup(is_online: bool, is_client: bool) -> void:
 	_is_online = is_online
 	_is_client = is_client
 	_build()
+	AudioManager.play_panel(true)
 
 # ==================== 界面构建 ====================
 func _build() -> void:
@@ -358,6 +359,7 @@ func _on_dim_gui_input(event: InputEvent) -> void:
 
 func _on_close_pressed() -> void:
 	# 关闭设置面板不自动恢复游戏：暂停后必须由玩家按 P 或再次点「继续游戏」手动继续。
+	AudioManager.play_panel(false)
 	queue_free()
 
 func _on_quit_pressed() -> void:

@@ -135,6 +135,8 @@ var _pending_melee_target_id: int = -1
 var _pending_melee_aoe: bool = false
 var _pending_melee_power: float = 0.0
 var _advance_progress_last_dist: float = INF
+# 攻城器械每个开火周期只播一次「上弦」音，避免冷却期间反复触发。
+var _siege_windup_played: bool = false
 var _advance_progress_time: float = 0.0
 var _self_defense_until_ms: int = 0
 # 玩家手动目标暂时无法寻路时的重试时间戳：避免每 1.2 秒反复重算 A*，
@@ -3822,7 +3824,14 @@ func _attack(target, delta):
 
 	if attack_timer > 0:
 		attack_timer -= delta
+		# 攻城器械开火前约半秒上弦：棘轮声 + 木结构受力，然后才是"砰"。
+		# 只在每个开火周期播一次，冷却期间不重复。
+		if not _siege_windup_played and attack_timer <= 0.45 \
+				and SiegeAttackAnim.is_siege(entity_id):
+			_siege_windup_played = true
+			_play_sfx_if_visible("siege_windup", randf_range(0.96, 1.06))
 		return
+	_siege_windup_played = false
 	_play_attack_feedback()
 
 	# ½üÕ½·¶Î§ÉËº¦£¨³¤Ç¹±øµÈ£©
@@ -4322,8 +4331,14 @@ func _gather(resource_node, delta):
 			return
 		resource_node.take_damage(amount, self)
 		cargo[res_type] = cargo.get(res_type, 0) + amount
-		# 采集音效 + 立即同步攻击动画
-		AudioManager.play_sfx_3d("sword_swing", global_position, _get_cam_pos())
+		# 采集音效 + 立即同步攻击动画：按资源类型换采样，
+		# 以前所有采集都复用「剑挥」声，砍木头也在挥剑，出戏。
+		var gather_sfx := "gather_food"
+		if res_type == "wood":
+			gather_sfx = "chop_wood"
+		elif res_type == "stone" or res_type == "gold" or res_type == "oil":
+			gather_sfx = "mine_stone"
+		AudioManager.play_sfx_3d(gather_sfx, global_position, _get_cam_pos())
 		if bm and bm.has_method("_update_entity_animation"):
 			bm._update_entity_animation(self)
 		gather_timer = 1.0

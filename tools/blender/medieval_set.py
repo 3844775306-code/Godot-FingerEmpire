@@ -568,7 +568,9 @@ def _recenter_model(obj):
 
 
 def export_glb(obj, path):
+    """导出 GLB；如果新内容和旧文件完全一样，就不覆盖（保持 mtime，Godot 不会重导）"""
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp_path = path + ".tmp.glb"
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     # 可旋转子节点（仓库风车叶片）也要一起导出
@@ -576,7 +578,7 @@ def export_glb(obj, path):
         child.select_set(True)
     bpy.context.view_layer.objects.active = obj
     kwargs = dict(
-        filepath=path,
+        filepath=tmp_path,
         export_format="GLB",
         use_selection=True,
         export_apply=True,
@@ -597,7 +599,15 @@ def export_glb(obj, path):
     except TypeError:
         kwargs.pop("export_all_vertex_colors", None)
         bpy.ops.export_scene.gltf(**kwargs)
+    if os.path.exists(path):
+        with open(tmp_path, "rb") as f_new, open(path, "rb") as f_old:
+            unchanged = f_new.read() == f_old.read()
+        if unchanged:
+            os.remove(tmp_path)
+            return False
+    os.replace(tmp_path, path)
     print("[medieval] exported %s (%d verts)" % (path, len(obj.data.vertices)))
+    return True
 
 
 # ---------------------------------------------------------------- 模型：主堡
@@ -2467,6 +2477,40 @@ def main():
     if "--preview" in args:
         preview_dir = os.path.abspath(args[args.index("--preview") + 1])
     flat = "--flat" in args
+    only = None
+    if "--only" in args:
+        raw_only = args[args.index("--only") + 1]
+        only = {x.strip() for x in raw_only.split(",") if x.strip()}
+    no_preview = "--no-preview" in args
+    force = "--force" in args
+
+    # 脚本/贴图/参数都没变时直接跳过，省掉整轮 Blender 构建
+    def _build_signature():
+        import hashlib
+        h = hashlib.md5()
+        h.update(open(os.path.abspath(__file__), "rb").read())
+        texdir = os.path.join(outdir, "textures")
+        if os.path.isdir(texdir):
+            for fname in sorted(os.listdir(texdir)):
+                if fname.lower().endswith((".jpg", ".png")):
+                    h.update(fname.encode("utf-8"))
+                    h.update(open(os.path.join(texdir, fname), "rb").read())
+        h.update(("flat=%s|only=%s" % (flat, ",".join(sorted(only or [])))).encode("utf-8"))
+        return h.hexdigest()
+
+    sig_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".build_cache.json")
+    signature = _build_signature()
+    if not force and os.path.exists(sig_path):
+        import json
+        try:
+            with open(sig_path, encoding="utf-8") as f:
+                cached = json.load(f).get("signature")
+        except Exception:
+            cached = None
+        if cached == signature:
+            print("[medieval] 脚本和贴图都没变，跳过本轮构建（加 --force 可强制）")
+            return
+
     os.makedirs(outdir, exist_ok=True)
     os.makedirs(preview_dir, exist_ok=True)
 
@@ -2506,6 +2550,11 @@ def main():
         ("炮台", build_gun_platform),
         ("野果丛", build_berry_bush),
     ]
+    if only:
+        builders = [b for b in builders if b[0] in only]
+        if not builders:
+            print("[medieval] --only 没有匹配到建筑：%s" % ",".join(sorted(only)))
+            return
     objs = {}
     no_tier = {"城墙直段", "城墙拐角", "野果丛"}
     for name, fn in builders:
@@ -2536,7 +2585,19 @@ def main():
             export_glb(default_obj, os.path.join(outdir, name + ".glb"))
 
     suffix = "" if TEXTURES["enabled"] else "-flat"
-    layout_and_preview(objs, preview_dir, suffix)
+    if no_preview or only:
+        print("[medieval] 跳过预览渲染（--no-preview 或 --only）")
+    else:
+        layout_and_preview(objs, preview_dir, suffix)
+
+    # 记录签名，下次脚本/贴图没变就可以直接跳过（--only 的局部构建不写缓存）
+    if not only:
+        try:
+            import json
+            with open(sig_path, "w", encoding="utf-8") as f:
+                json.dump({"signature": signature}, f)
+        except Exception as exc:
+            print("[medieval] 写构建缓存失败：%s" % exc)
     print("[medieval] all done")
 
 

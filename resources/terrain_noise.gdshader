@@ -1,7 +1,7 @@
 shader_type spatial;
 // 陆地地表材质：和水面一样做长波长的微小起伏 + 法线扰动，
 // 让整块地面在光照下有细微的凹凸感，而不是一张贴平的贴图。
-render_mode blend_mix, depth_draw_opaque, cull_back;
+render_mode depth_draw_opaque, cull_back;
 
 // 地形贴图由 ImageTexture 在运行时生成，没有 mipmap 链。
 // 这里不能用 filter_linear_mipmap：部分 GLES3 / WebGL 驱动会把它当成不完整纹理，
@@ -36,7 +36,7 @@ void vertex() {
 void fragment() {
 	vec4 tex = texture(albedo_tex, UV);
 	ALBEDO = tex.rgb;
-	ALPHA = tex.a;
+	ALPHA = 1.0;
 	// 与水面的写法保持一致：片元里的 VERTEX 已经是视图空间坐标，
 	// 必须用 INV_VIEW_MATRIX 还原到世界空间；若在这里用 MODEL_MATRIX，
 	// 法线扰动的图案会跟着摄像机滑动（之前就是这个 bug）
