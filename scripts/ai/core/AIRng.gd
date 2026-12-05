@@ -20,9 +20,16 @@ var _rng := RandomNumberGenerator.new()
 var _draws: int = 0
 var _label: String = ""
 var _seeded: bool = false
+# 非确定性模式下要退回“全局随机”语义，但 GDScript 没有语法能显式调用被同名方法
+# 遮蔽的全局 randi/randf：`@GlobalScope` 只是文档注解，不能当命名空间用，
+# 写成 `@GlobalScope.randf()` 会让整份脚本解析失败。
+# 这里改用一条独立随机流代替全局随机：创建时随机播种，语义同样是“每次运行都不同”，
+# 且不会和确定性流互相扰动。
+var _fallback_rng := RandomNumberGenerator.new()
 
 func _init(label: String = "") -> void:
 	_label = label
+	_fallback_rng.randomize()
 
 func label() -> String:
 	return _label
@@ -49,25 +56,25 @@ func randi_range(a: int, b: int) -> int:
 	_draws += 1
 	if deterministic():
 		return _rng.randi_range(a, b)
-	return @GlobalScope.randi_range(a, b)
+	return _fallback_rng.randi_range(a, b)
 
 func randi() -> int:
 	_draws += 1
 	if deterministic():
 		return _rng.randi()
-	return @GlobalScope.randi()
+	return _fallback_rng.randi()
 
 func randf() -> float:
 	_draws += 1
 	if deterministic():
 		return _rng.randf()
-	return @GlobalScope.randf()
+	return _fallback_rng.randf()
 
 func randf_range(a: float, b: float) -> float:
 	_draws += 1
 	if deterministic():
 		return _rng.randf_range(a, b)
-	return @GlobalScope.randf_range(a, b)
+	return _fallback_rng.randf_range(a, b)
 
 func chance(p: float) -> bool:
 	return randf() < clampf(p, 0.0, 1.0)
