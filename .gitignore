@@ -95,3 +95,6 @@ __pycache__/
 # Blender 构建缓存 / 临时导出文件
 tools/blender/.build_cache.json
 *.tmp.glb
+
+# Godot 插件卸载失败残留的临时 DLL
+*~*.dll
